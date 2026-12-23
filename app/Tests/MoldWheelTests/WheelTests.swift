@@ -52,7 +52,7 @@ let photo = URL(filePath: "/tmp/Harbor at dusk.heic")
   @Test func finishedRingIsAPerfectCircle() {
     let box = WheelGeometry.ring.boundingRect
     #expect(abs(box.width - 300) < 0.01 && abs(box.height - 300) < 0.01)
-    #expect(!WheelGeometry.ring.contains(.zero))
+    #expect(!WheelGeometry.ring.cgPath.contains(.zero))
     #expect(abs(box.midX) < 0.01 && abs(box.midY) < 0.01)
   }
 

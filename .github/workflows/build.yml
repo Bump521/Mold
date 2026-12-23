@@ -29,6 +29,4 @@ jobs:
       - name: Test the engine
         run: swift test --package-path engine
       - name: Test the app
-        # finishedRingIsAPerfectCircle fails on macOS 26 only: SwiftUI's Path.contains is wrong there for
-        # points level with the ring's center. The ring is drawn correctly, and the app doesn't use it for clicks.
-        run: swift test --package-path app --skip finishedRingIsAPerfectCircle
+        run: swift test --package-path app
