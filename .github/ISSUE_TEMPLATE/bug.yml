@@ -1,0 +1,26 @@
+name: Something doesn't work
+description: A conversion fails, the wheel misbehaves, or Mold won't open
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what Mold did instead. Include any message under the wheel.
+    validations:
+      required: true
+  - type: input
+    id: formats
+    attributes:
+      label: Which formats?
+      placeholder: HEIC to WebP
+  - type: input
+    id: versions
+    attributes:
+      label: Mold and macOS versions
+      placeholder: Mold 0.1, macOS 26.2
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: Issues are public. Attach a sample file only if it holds nothing private.

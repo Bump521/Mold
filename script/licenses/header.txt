@@ -1,0 +1,25 @@
+THIRD-PARTY NOTICES FOR MOLD
+
+Mold itself is released under the MIT license (see LICENSE). Its helper program,
+Mold.app/Contents/Helpers/mold-rust, contains the open source components listed
+here. Mold's own code and each component keep their own licenses.
+
+LAME MP3 encoder (LGPL)
+  Mold uses the LAME MP3 encoder, https://lame.sourceforge.io, through the
+  mp3lame-sys and mp3lame-encoder crates. LAME is under the GNU Library General
+  Public License, version 2 or later; the crates are under the GNU Lesser
+  General Public License, version 3. Mold uses them unmodified. Mold's license
+  lets you modify Mold for your own use and reverse engineer it to debug such
+  changes. To use your own version of LAME, change the mp3lame crates in
+  engine/rust, then rebuild with engine/build.sh and app/script/build.sh. The
+  complete source for each release is at https://github.com/Bump521/Mold, and
+  the crates' source, with LAME inside, is at
+  https://crates.io/crates/mp3lame-sys.
+
+Symphonia (MPL 2.0)
+  Mold uses the Symphonia audio decoders unmodified. Their source is available
+  under the Mozilla Public License 2.0 at https://github.com/pdeljanov/Symphonia
+  and at https://crates.io/crates/symphonia.
+
+FFmpeg is not part of Mold. If you install it yourself, Mold runs it as a
+separate program under its own license.

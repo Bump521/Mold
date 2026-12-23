@@ -1,0 +1,132 @@
+<div align="center">
+
+<img src="docs/images/icon.png" width="128" alt="Mold app icon">
+
+# Mold
+
+**The file converter that opens around your cursor.**
+
+Control-Option-click anywhere, pick a format, done.<br>
+Mold runs entirely on your Mac.
+
+[![Release](https://img.shields.io/github/v/release/Bump521/Mold?label=release&color=2ea44f)](https://github.com/Bump521/Mold/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
+![macOS 26 or later](https://img.shields.io/badge/macOS-26%20or%20later-555)
+![Apple silicon](https://img.shields.io/badge/Apple%20silicon-required-555)
+
+### [Download Mold for Mac](https://github.com/Bump521/Mold/releases/latest/download/Mold.dmg)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-dark.gif">
+  <img src="docs/images/demo-light.gif" width="640" alt="The Mold wheel opens, a photo is dropped on it, WebP is picked, and green glass fills the wheel while the file converts">
+</picture>
+
+</div>
+
+## What it does
+
+- **One wheel, no windows.** It opens where your cursor is and closes when you're done.
+- **Shows only what works.** Drop in files and Mold lists the formats all of them can become.
+- **Many kinds of file.** Pictures, documents, data, sound, video, archives, fonts, 3D shapes and subtitles.
+- **Leaves your originals alone.** Results are new files, and nothing is ever overwritten.
+- **Private.** Conversions happen on your Mac. Mold has no account and no tracking, and it doesn't use the network.
+- **Made for macOS.** Built with SwiftUI and Apple's Liquid Glass, in light and dark.
+
+## Install
+
+You need a Mac with **Apple silicon** (M1 or later) and **macOS 26** or later.
+
+1. [Download Mold.dmg](https://github.com/Bump521/Mold/releases/latest/download/Mold.dmg), open it, and drag Mold to Applications.
+2. Open Mold. macOS blocks it the first time. Click **Done**, not Move to Trash.
+3. Open **System Settings > Privacy & Security**, scroll down to **Security**, and click **Open Anyway** next to the message about Mold. The button is there for about an hour after you try to open the app.
+4. The warning appears once more. Choose to open Mold, and enter your Mac password if macOS asks for it.
+
+You do this once. Apple describes the same steps in [Safely open apps on your Mac](https://support.apple.com/102445).
+
+> [!NOTE]
+> **Why macOS blocks it:** Mold isn't notarized. Notarization is Apple's automated malware check, and it needs a paid Apple Developer account. Mold is signed with its own certificate instead, which macOS doesn't recognize. If you'd rather not approve it, you can read the code here and [build it yourself](#build-it-yourself).
+
+### Permissions
+
+| macOS asks for | Why | If you say no |
+| --- | --- | --- |
+| **Accessibility** | To catch Control-Option-click in any app, and stop that click from also reaching the app underneath | Open the wheel with Control-Option-M or the ring in the menu bar |
+| **Control of Finder** | To read which files are selected, so the wheel opens with them | Drop, paste or choose files instead |
+
+To allow the click, turn on Mold in **System Settings > Privacy & Security > Accessibility**.
+
+## Use the wheel
+
+| To | Do this |
+| --- | --- |
+| Open it | Control-Option-click anywhere, or click the ring in the menu bar |
+| Add files | Select them in Finder before you open the wheel, drop them on it, or press Command-V |
+| Pick | Click a slice, press 1 to 8, or use the arrow keys and Return |
+| Go back or close | Click the hole or press Escape |
+
+In Finder you can also right-click a file and choose **Services > Convert with Mold**.
+
+Results go to Downloads. Change that with **Save to**. **Settings** has other shortcuts and can open Mold when you log in.
+
+<div align="center">
+<table>
+<tr>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png"><img src="docs/images/home-light.png" width="200" alt="The home wheel: Choose, Paste, Quality, Settings, Save to, Last file"></picture></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/formats-dark.png"><img src="docs/images/formats-light.png" width="200" alt="Picture formats: JPEG, PNG, WebP, AVIF, TIFF, GIF, BMP, More"></picture></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/converting-dark.png"><img src="docs/images/converting-light.png" width="200" alt="Green glass fills the wheel while a file converts"></picture></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/done-dark.png"><img src="docs/images/done-light.png" width="200" alt="The finished wheel: Show, Copy, Another, New"></picture></td>
+</tr>
+<tr align="center"><td>Open</td><td>Pick</td><td>Convert</td><td>Done</td></tr>
+</table>
+</div>
+
+## Formats
+
+| Kind | Opens | Saves |
+| --- | --- | --- |
+| Pictures | JPEG, PNG, HEIC, WebP, AVIF, TIFF, GIF, BMP, JPEG 2000, JPEG XL, ICO, ICNS, PSD, TGA, EXR, SVG, camera RAW | The same except SVG and RAW, plus PDF and text (OCR) |
+| Documents | PDF, Word, OpenDocument, RTF, HTML, Markdown, EPUB, text, web archive, PowerPoint (text only) | PDF, Word, OpenDocument, RTF, HTML, Markdown, EPUB, text |
+| Data | JSON, CSV, TSV, XLSX, XLS, XLSB, ODS, YAML, TOML, XML, plist, JSON Lines, SQLite, MessagePack, CBOR | The same except XLS, XLSB, ODS and SQLite, plus HTML, Markdown and PDF tables |
+| Sound | MP3, M4A, WAV, FLAC, AIFF, CAF, OGG | MP3, M4A, Apple Lossless, WAV, FLAC, AIFF, CAF |
+| Video | MP4, MOV, M4V | MP4, HEVC, MOV, M4V, GIF, sound only |
+| Archives | ZIP, 7z, TAR, RAR, ISO, CAB, CPIO, XAR, LHA, CBZ, CBR | ZIP, 7z, TAR, CBZ, ISO, CPIO |
+| Fonts | TTF, OTF, WOFF, WOFF2 | The same |
+| 3D shapes | USD, OBJ, STL, PLY, Alembic, GLB, glTF | USD, OBJ, STL, PLY, Alembic |
+| Subtitles | SRT, WebVTT, ASS, SBV | SRT, WebVTT, text |
+
+Document conversions keep text, headings, lists, links and tables, but not the exact layout. Pages, Numbers, Keynote and copy-protected files aren't supported. The [engine notes](engine/README.md) list the other limits.
+
+### More video and sound formats
+
+MKV, WebM, AVI, OGG, Opus, ProRes, WMV and more need [FFmpeg](https://ffmpeg.org), a free tool that isn't included in Mold. With [Homebrew](https://brew.sh) installed, run this in Terminal, then quit and reopen Mold:
+
+```sh
+brew install ffmpeg
+```
+
+Mold finds it by itself and adds the formats to the wheel.
+
+## Build it yourself
+
+You need Xcode 26 or later and [Rust](https://rustup.rs).
+
+```sh
+git clone https://github.com/Bump521/Mold.git
+cd Mold
+engine/build.sh
+app/script/build.sh
+open app/dist/Mold.app
+```
+
+Your build isn't signed with Mold's certificate, so macOS asks for the Accessibility permission again after each rebuild.
+
+- `app/` is the Mac app: the wheel, its motion and input, and the system parts.
+- `engine/` does the conversions, in Swift with a small Rust helper. It also works [from the command line](engine/CONTRACT.md#command-line).
+
+## Help and contributing
+
+Found a bug, or missing a format? [Open an issue](https://github.com/Bump521/Mold/issues/new/choose). To change the code, start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems [privately](SECURITY.md).
+
+## License
+
+Mold is released under the [MIT license](LICENSE). It includes open source components under their own licenses, among them the LAME MP3 encoder (LGPL) and the Symphonia audio decoders (MPL 2.0). See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

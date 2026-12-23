@@ -1,0 +1,126 @@
+import Foundation
+import Testing
+@testable import MoldWheel
+
+/// Reports exactly what a test tells it to.
+final class ScriptedConverter: Converter, @unchecked Sendable {
+  private(set) var send: AsyncStream<ConvertEvent>.Continuation?
+  func formats(for files: [URL]) -> [Format] { [Format(id: "pdf", title: "PDF", group: "document")] }
+  func convert(_ files: [URL], to: String, into: URL, quality: Double, combine: Bool) -> AsyncStream<ConvertEvent> {
+    AsyncStream { send = $0 }
+  }
+}
+
+@MainActor
+@Suite struct Fill {
+  let converter = ScriptedConverter()
+  let model: WheelModel
+  let a = URL(filePath: "/tmp/a.png"), b = URL(filePath: "/tmp/b.png")
+
+  init() { model = WheelModel(converter: converter, defaults: UserDefaults(suiteName: "mold-tests-\(UUID())")!) }
+
+  func start(_ files: [URL], slice: Int = 0) async {
+    model.load(files)
+    await settle { !model.slices.isEmpty && model.page != .home }
+    model.press(slice)
+  }
+
+  /// Runs the motion at `rate` frames a second with jumpy progress, then finishes.
+  func levels(rate: Double) -> [Double] {
+    var motion = FillMotion(), levels: [Double] = []
+    let end = 1.6, total = end + WheelMotion.fillDuration
+    for frame in 0...Int((total * rate).rounded(.up)) {
+      let t = Double(frame) / rate
+      let progress: Double? = t < 0.3 ? nil : t < 0.7 ? 0.25 : t < 1.1 ? 0.2 : t < 1.4 ? 0.8 : 1
+      motion.advance(to: progress, finishing: t >= end, time: 100 + t)
+      levels.append(motion.level)
+      if t < end { #expect(motion.level <= FillMotion.ceiling) }
+    }
+    return levels
+  }
+
+  @Test(arguments: [60.0, 120, 165]) func goesSmoothlyRoundTheCircle(rate: Double) {
+    let levels = levels(rate: rate)
+    let steps = zip(levels.dropFirst(), levels).map { ($0 - $1) * rate }
+    #expect(levels[0] == 0 && abs(levels.last! - 1) < 1e-9)
+    #expect(steps.allSatisfy { $0 >= -1e-9 }, "it never goes back")
+    // No jump in speed from one frame to the next, even where progress jumps.
+    let jerk = zip(steps.dropFirst(), steps).map { abs($0 - $1) * rate }.max()!
+    #expect(jerk < 40, "largest change in speed: \(jerk) circles per second squared")
+  }
+
+  @Test func instantConversionStillFillsTheWholeWheel() {
+    var motion = FillMotion()
+    var seen: [Double] = []
+    for frame in 0...60 {
+      motion.advance(to: nil, finishing: true, time: Double(frame) / 120)
+      seen.append(motion.level)
+    }
+    #expect(seen[0] == 0 && seen[30] > 0.45 && seen[30] < 0.55 && seen[60] == 1)
+  }
+
+  @Test func resultsAreReadyBeforeTheGreenFinishes() async throws {
+    await start([a])
+    let output = URL(filePath: "/tmp/a.pdf")
+    converter.send?.yield(.finished(source: a, outputs: [output]))
+    converter.send?.finish()
+    await settle { model.isFinishing }
+    #expect(model.page == .converting && model.outputs == [output])
+    model.back()
+    #expect(model.page == .done, "a click skips the rest of the animation")
+  }
+
+  @Test func failureNeverFills() async {
+    await start([a, b])
+    converter.send?.yield(.failed(source: a, message: "Broken file"))
+    await settle { model.progress != nil }
+    #expect(model.progress == 0)
+    converter.send?.yield(.finished(source: b, outputs: [b]))
+    await settle { model.progress == 0.5 }
+    converter.send?.finish()
+    await settle { model.page == .done }
+    #expect(!model.isFinishing && model.failures == ["Broken file"])
+  }
+
+  @Test func cancellingNeverFills() async {
+    await start([a])
+    converter.send?.yield(.progress(source: a, fraction: 0.4))
+    await settle { model.progress != nil }
+    model.back()
+    converter.send?.yield(.finished(source: a, outputs: [b]))
+    converter.send?.finish()
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(!model.isFinishing && model.outputs.isEmpty)
+    if case .formats = model.page {} else { Issue.record("should be back at the formats") }
+  }
+
+  @Test func combiningFilesCountsAsOneJob() async {
+    await start([a, b], slice: 1)
+    converter.send?.yield(.progress(source: a, fraction: 0.8))
+    await settle { model.progress != nil }
+    #expect(model.progress == 0.8)
+    model.back()
+  }
+
+  @Test func theSlicesStayWhileConverting() async {
+    await start([a, b])
+    #expect(model.page == .converting && model.slices.isEmpty)
+    #expect(model.filling.map(\.title) == ["PDF", "One PDF"], "the wheel keeps the slices it had")
+    model.back()
+  }
+
+  /// The painted green covers the slices, leaves the gaps clear and lets the glass show through.
+  @Test(arguments: [1, 2, 5, 8], [true, false]) func greenGlassMatchesTheSlices(count: Int, isDark: Bool) throws {
+    let image = GreenGlass.art(count: count, isDark: isDark).slices
+    let bytes = try #require(image.dataProvider?.data as Data?)
+    let geometry = WheelGeometry(count: count)
+    func alpha(_ point: CGPoint) -> Double {
+      Double(bytes[(Int((210 + point.y) * 2) * image.width + Int((210 + point.x) * 2)) * 4 + 3]) / 255
+    }
+    for index in 0..<count {
+      let middle = alpha(WheelGeometry.point(angle: geometry.mid(index), radius: 105))
+      #expect(middle > 0.6 && middle < 0.9)
+    }
+    #expect(alpha(.zero) == 0)
+  }
+}

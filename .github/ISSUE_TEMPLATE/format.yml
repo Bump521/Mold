@@ -1,0 +1,14 @@
+name: Add a format
+description: Ask for a format or a conversion that Mold doesn't offer
+labels: [enhancement]
+body:
+  - type: input
+    id: format
+    attributes:
+      label: From which format to which?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What would you use it for?
