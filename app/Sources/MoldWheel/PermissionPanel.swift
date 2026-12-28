@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Mold's own request for the Accessibility permission. The one macOS shows can appear on
-/// another display, and an app cannot move it. Also says when the shortcut does nothing.
+/// another display, and an app cannot move it.
 public final class PermissionPanel: NSPanel {
   private let onLater: () -> Void
 
@@ -15,14 +15,6 @@ public final class PermissionPanel: NSPanel {
         title: "Open Mold with a click",
         text: "Turn on Mold in Accessibility settings, and \(click) opens the wheel anywhere. Until then, \(until).",
         button: "Open System Settings…", action: onOpenSettings, onLater: onLater))
-  }
-
-  public convenience init(taken shortcut: Shortcut, onChoose: @escaping () -> Void, onLater: @escaping () -> Void) {
-    self.init(
-      PermissionView(
-        title: "\(shortcut.spokenName) is already in use",
-        text: "macOS or another app uses it, so it doesn't open the wheel. Until you choose another shortcut, click the ring in the menu bar.",
-        button: "Open Settings…", action: onChoose, onLater: onLater))
   }
 
   init(_ content: PermissionView) {

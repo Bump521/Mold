@@ -1,11 +1,10 @@
+import MoldWheel
 import ServiceManagement
 
 /// Whether macOS opens Mold at login. It can also be changed in System Settings, so ask each time.
 /// Asking takes over a millisecond; do it away from the main thread.
 enum LoginItem {
-  enum State: Equatable, Sendable { case off, on, needsApproval }
-
-  static var state: State {
+  static var state: WheelSettings.Login {
     switch SMAppService.mainApp.status {
     case .enabled: .on
     case .requiresApproval: .needsApproval

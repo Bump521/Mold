@@ -54,7 +54,7 @@ import Testing
   static func home(folder: String, quality: String = "Balanced") -> [Slice] {
     [
       Slice("Choose…", "plus", .choose), Slice("Paste", "doc.on.clipboard.fill", .paste),
-      Slice("Quality", "dial.medium.fill", .quality, detail: quality), Slice("Settings…", "gearshape.fill", .settings),
+      Slice("Quality", "dial.medium.fill", .quality, detail: quality), Slice("Settings", "gearshape.fill", .settings),
       Slice("Save To…", "folder.fill", .saveTo, detail: folder), Slice("Last File", "clock.fill", .showLast),
     ]
   }
@@ -71,6 +71,66 @@ import Testing
     let errors = [Slice("Errors", "exclamationmark.triangle.fill", .errors)]
     for slices in [model.slices, Self.home(folder: "Downloads"), groups, done, done + errors, again, again + errors] {
       Self.expectFit(slices, atLeast: 12)
+    }
+  }
+
+  @Test func theSettingsFit() {
+    let model = WheelModel(converter: EngineConverter(), defaults: UserDefaults(suiteName: "mold-tests-\(UUID())")!)
+    model.showSettings()
+    for shortcut in Shortcut.all {
+      model.settings.shortcut = shortcut
+      Self.expectFit(model.slices, atLeast: 13)
+      #expect(LabelFit.page(model.slices).layouts[0].lines.last?.text == shortcut.name, "shown whole")
+    }
+    model.showShortcuts()
+    Self.expectFit(model.slices, atLeast: 13)
+  }
+
+  /// Every message fits the three lines there are under the wheel.
+  @Test func theSettingsMessagesFit() {
+    let settings = WheelSettings()
+    var messages: [String?] = []
+    for shortcut in Shortcut.all {
+      settings.shortcut = shortcut
+      for isTaken in [true, false] {
+        settings.isShortcutTaken = isTaken
+        settings.needsPermission = shortcut == .click
+        messages.append(settings.shortcutNotice)
+      }
+    }
+    settings.login = .needsApproval
+    messages.append(settings.loginNotice)
+    let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+    for message in messages.compactMap(\.self) {
+      let box = (message as NSString).boundingRect(
+        with: CGSize(width: 272, height: 1000), options: .usesLineFragmentOrigin, attributes: [.font: font])
+      #expect(box.height < 16.5 * 3, "\(message)")
+    }
+  }
+
+  /// Photos numbered by a camera can be told apart, even with eight on a page.
+  @Test func numberedPhotosShowTheirNumber() {
+    let slices = (1...8).map { index in
+      var slice = Slice("IMG_402\(index).heic", nil, .copyErrors)
+      slice.isName = true
+      return slice
+    }
+    for (index, text) in LabelFit.page(slices).texts.enumerated() { #expect(text.contains("402\(index + 1)"), "\(text)") }
+  }
+
+  @Test func longFileNamesKeepTheirEnding() {
+    let names = ["Interview with the whole team about the new building, part 2.mov", "a.jpg", "WWWWWWWWWWWWWWWWWWWWWWW.numbers", "写真とビデオのフォルダ.zip"]
+    for count in 1...8 {
+      let slices = (0..<count).map { index in
+        var slice = Slice(names[index % names.count], nil, .copyErrors)
+        slice.isName = true
+        return slice
+      }
+      Self.expectFit(slices)
+      for (slice, text) in zip(slices, LabelFit.page(slices).texts) {
+        let isWhole = text.filter { !$0.isWhitespace } == slice.title.filter { !$0.isWhitespace }
+        #expect(isWhole || (text.contains("…") && text.count >= 8 && slice.title.hasSuffix(String(text.suffix(2)))), "\(text)")
+      }
     }
   }
 

@@ -32,7 +32,8 @@ private struct WheelElements: View {
         let label = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
         let frame = place.path(in: .zero).boundingRect
         Button(slice.title) { act { model.press(index) } }
-          .accessibilityValue(slice.detail ?? "", isEnabled: slice.detail != nil)
+          .accessibilityLabel(slice.spokenTitle)
+          .accessibilityValue(slice.spokenValue ?? "", isEnabled: slice.spokenValue != nil)
           .accessibilityAddTraits(slice.isOn ? .isSelected : [])
           .disabled(!slice.isEnabled)
           .frame(width: WheelView.ring, height: WheelView.ring)
@@ -56,6 +57,18 @@ private struct WheelElements: View {
     RunLoop.main.perform(inModes: [.common]) {
       MainActor.assumeIsolated { if model.turn == turn { action() } }
     }
+  }
+}
+
+extension Slice {
+  /// Symbols such as ⌃ don't read well.
+  fileprivate var spokenTitle: String {
+    if case .setShortcut(let shortcut) = action { shortcut.spokenName } else { title }
+  }
+
+  /// What the slice stands at, or why its file failed.
+  fileprivate var spokenValue: String? {
+    if case .error(let failure) = action { failure.message } else { detail }
   }
 }
 

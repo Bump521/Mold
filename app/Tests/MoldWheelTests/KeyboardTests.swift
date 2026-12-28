@@ -12,8 +12,12 @@ final class RecordingHost: WheelHost {
   func chooseFolder() { asked.append("folder") }
   func reveal(_ urls: [URL]) { asked.append("reveal") }
   func copy(_ urls: [URL]) { asked.append("copy") }
-  func showErrors(_ failures: [Failure]) { asked.append("errors") }
-  func showSettings() { asked.append("settings") }
+  func copy(_ text: String) {}
+  func refreshSettings() { asked.append("settings") }
+  func use(_ shortcut: Shortcut) {}
+  func openAccessibilitySettings() {}
+  func setOpensAtLogin(_ isOn: Bool) {}
+  func openLoginSettings() {}
   func dismiss() { asked.append("dismiss") }
   func quit() { asked.append("quit") }
 }
@@ -197,10 +201,12 @@ private let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UIn
   @Test func standardShortcutsWork() {
     let bench = Bench()
     bench.key(43, ",", .command)
+    #expect(bench.model.page == .settings)
     bench.key(31, "o", .command)
     bench.key(12, "q", .command)
     bench.key(13, "w", .command)
     #expect(bench.host.asked == ["settings", "choose", "quit", "dismiss"])
+    bench.model.back()
     bench.model.press(2)
     bench.key(47, ".", .command)
     #expect(bench.model.page == .home)
@@ -216,14 +222,16 @@ private let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UIn
     bench.key(13, "ς", .command)
     // Dvorak - QWERTY ⌘ types something else without Command.
     bench.key(43, ",", plain: "w", .command)
+    #expect(bench.model.page == .settings)
     // French needs Shift for the full stop. Caps Lock changes nothing.
     bench.key(41, ".", .command.union(.shift))
+    #expect(bench.model.page == .home)
     bench.key(13, "W", .command.union(.capsLock))
-    #expect(bench.host.asked == ["dismiss", "dismiss", "settings", "dismiss", "dismiss"])
+    #expect(bench.host.asked == ["dismiss", "dismiss", "settings", "dismiss"])
     // Shift-Command-W and Option-Command-W are other shortcuts.
     #expect(!bench.key(13, "w", .command.union(.shift)))
     #expect(!bench.key(13, "∑", plain: "w", .command.union(.option)))
-    #expect(bench.host.asked.count == 5)
+    #expect(bench.host.asked.count == 4)
   }
 
   @Test func pasteLoadsFilesOrSaysThereAreNone() async {

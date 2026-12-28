@@ -3,20 +3,20 @@
 ## Unreleased
 
 - Clicking the ring in the menu bar opens a menu with Open Wheel, Choose Files…, Settings…, About Mold and Quit Mold
-- Settings has its own window, for the shortcut and for opening Mold at login
+- Settings show what they are set to, and say in the wheel when a shortcut is taken or a permission is missing. The menu bar opens them in the wheel too
 - The shortcuts are now Control-Option-click, Control-Command-M, Option-Shift-Space and Option-Space. Control-Option-M is gone, because VoiceOver uses those keys
 - Control-Command-M opens the wheel until Control-Option-click has its permission
-- Clearer names on the wheel: Choose…, Settings…, Save To…, Last File, Show in Finder, Convert Again and New Files. Quality and Save To… show what they are set to
+- Clearer names on the wheel: Choose…, Save To…, Last File, Show in Finder, Convert Again and New Files. Quality and Save To… show what they are set to
 - An arrow in the hole goes back one step, and the page shrinks into the slice that opened it. An X stops a conversion or closes the wheel
 - Picking a quality stays on the page and moves the checkmark
 - More keys while the wheel is open: Tab, Command-O, Command-Comma, Command-Period, Command-W and Command-Q
 - VoiceOver reads each page, its slices, the button in the hole, the progress and the results
 - A conversion you stop keeps the files that were already saved, and says how many
 - The formats of a file's own kind come first, so PNG to JPEG takes one click
-- Errors lists every file that couldn't be converted and why, and copies the list
+- Errors opens a page with every file that couldn't be converted. Point at a file to read why, or copy the list
 - Error messages say what went wrong and what you can do
 - With the wheel closed, the ring in the menu bar shows the progress and a notification tells you when it's done
-- Mold asks before you quit during a conversion
+- Quitting during a conversion asks you to quit again
 - When Mold opens at login, only the ring appears
 
 ## 0.1

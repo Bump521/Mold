@@ -53,13 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func showResults(_ files: [URL]) {
-    if !files.isEmpty {
-      wheel.reveal(files)
-    } else if wheel.model.page == .done, wheel.model.outputs.isEmpty, !wheel.model.failures.isEmpty {
-      wheel.showErrors(wheel.model.failures)
-    } else {
-      wheel.open()
-    }
+    // With nothing saved, the wheel shows what went wrong.
+    if files.isEmpty { wheel.open() } else { wheel.reveal(files) }
   }
 
   // MARK: Quitting
@@ -72,7 +67,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = wheel.model
     guard case .converting = ConversionWatch.activity(of: model) else { return .terminateNow }
     let isLoggingOut = QuitQuestion.isLoggingOut(NSAppleEventManager.shared().currentAppleEvent)
-    switch quitQuestion.ask(files: model.files, folder: model.folder, isLoggingOut: isLoggingOut) {
+    // Logging out waits for one answer, so only that needs an alert.
+    let answer = isLoggingOut ? quitQuestion.ask(files: model.files, folder: model.folder)
+      : wheel.isQuitConfirmed() ? .stop : .keepConverting
+    switch answer {
     case .keepConverting: return .terminateCancel
     case .stop:
       // Stopped by the person, so there is nothing to tell them.

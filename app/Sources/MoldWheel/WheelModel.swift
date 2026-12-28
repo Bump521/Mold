@@ -5,8 +5,10 @@ public struct Slice: Identifiable, Equatable, Sendable {
   public enum Action: Equatable, Sendable {
     case choose, paste, showLast, saveTo, quality, settings
     case setQuality(Double)
-    case group(String), format(Format), combine, more(group: String?, offset: Int)
-    case show, copy, another, startOver, errors
+    case shortcuts, setShortcut(Shortcut), toggleLogin, about, quit
+    case group(String), format(Format), combine, more(WheelModel.Page)
+    case show, copy, another, startOver
+    case errors, error(Failure), copyErrors
   }
   public var title: String
   /// A second, smaller line: the value a slice stands at, such as the folder's name.
@@ -15,6 +17,8 @@ public struct Slice: Identifiable, Equatable, Sendable {
   public var action: Action
   public var isOn = false
   public var isEnabled = true
+  /// The title is a file's name, which is cut in the middle to fit.
+  public var isName = false
   public var id: String { title }
 
   public init(_ title: String, _ symbol: String? = nil, _ action: Action, detail: String? = nil, isOn: Bool = false, isEnabled: Bool = true) {
@@ -36,6 +40,9 @@ public struct Failure: Equatable, Sendable {
     self.file = file
     self.message = message
   }
+
+  /// The message, with the file's name if it doesn't say that already.
+  var reason: String { message.contains(file.lastPathComponent) ? message : "\(file.lastPathComponent): \(message)" }
 }
 
 /// System work the wheel asks its host to do.
@@ -46,8 +53,13 @@ public protocol WheelHost: AnyObject {
   func chooseFolder()
   func reveal(_ urls: [URL])
   func copy(_ urls: [URL])
-  func showErrors(_ failures: [Failure])
-  func showSettings()
+  func copy(_ text: String)
+  /// Brings `WheelModel.settings` up to date. Called when they are about to show.
+  func refreshSettings()
+  func use(_ shortcut: Shortcut)
+  func openAccessibilitySettings()
+  func setOpensAtLogin(_ isOn: Bool)
+  func openLoginSettings()
   func dismiss()
   func quit()
 }
@@ -56,9 +68,9 @@ public protocol WheelHost: AnyObject {
 @Observable
 public final class WheelModel {
   public enum Page: Equatable, Sendable {
-    case home, quality
+    case home, quality, settings, shortcuts
     case reading, formats(group: String?, offset: Int)
-    case converting, done
+    case converting, done, errors(offset: Int)
   }
 
   /// What a click in the hole does, and so what is drawn in it.
@@ -74,6 +86,7 @@ public final class WheelModel {
   }
 
   public static let maxSlices = 8
+  public let settings = WheelSettings()
 
   public private(set) var page: Page = .home
   /// Changes on every page turn, so the view can replay the sweep.
@@ -99,7 +112,10 @@ public final class WheelModel {
   /// The buttons that were showing when the conversion began. Their slices stay and fill up.
   public private(set) var filling: [Slice] = []
   public private(set) var note: String?
-  public var highlighted: Int?
+  public var highlighted: Int? {
+    // Another file was pointed at, so its reason takes the place of the message.
+    didSet { if highlighted != oldValue, note != nil, highlightedFailure != nil { note = nil } }
+  }
   /// The slice the mouse button is held down on.
   public var pressed: Int?
   /// The line of text goes above the wheel when there is no room under it.
@@ -157,12 +173,23 @@ public final class WheelModel {
         Slice("Choose…", "plus", .choose),
         Slice("Paste", "doc.on.clipboard.fill", .paste),
         Slice("Quality", "dial.medium.fill", .quality, detail: Self.qualities.first { isQuality($0.1) }?.0),
-        Slice("Settings…", "gearshape.fill", .settings),
+        Slice("Settings", "gearshape.fill", .settings),
         Slice("Save To…", "folder.fill", .saveTo, detail: folderName),
         Slice("Last File", "clock.fill", .showLast, isEnabled: !lastOutputs.isEmpty),
       ]
     case .quality:
       Self.qualities.map { Slice($0.0, nil, .setQuality($0.1), isOn: isQuality($0.1)) }
+    case .settings:
+      [
+        Slice("Shortcut", "keyboard.fill", .shortcuts, detail: settings.shortcut.name),
+        Slice("Open at Login", "person.crop.circle.fill", .toggleLogin, detail: settings.login == .on ? "On" : "Off"),
+        Slice("About", "info.circle.fill", .about),
+        Slice("Quit", "power", .quit),
+      ]
+    case .shortcuts:
+      Shortcut.all.map { Slice($0.name, nil, .setShortcut($0), isOn: $0 == settings.shortcut) }
+    case .errors(let offset):
+      errorSlices(offset: offset)
     case .reading, .converting:
       []
     case .formats(let group, let offset):
@@ -187,6 +214,16 @@ public final class WheelModel {
     return list
   }
 
+  /// A slice for each file that failed. Pointing at one shows the reason under the wheel.
+  private func errorSlices(offset: Int) -> [Slice] {
+    let names = failures.map {
+      var slice = Slice($0.file.lastPathComponent, nil, .error($0))
+      slice.isName = true
+      return slice
+    }
+    return paged(names, then: [Slice("Copy List", nil, .copyErrors)], offset: offset) { .errors(offset: $0) }
+  }
+
   private var entries: [Slice] {
     var list = formats.map { Slice($0.title, nil, .format($0)) }
     if files.count > 1, let pdf = formats.firstIndex(where: { $0.id == "pdf" }) {
@@ -199,7 +236,8 @@ public final class WheelModel {
   /// first, and each other kind has one slice after them.
   private func formatSlices(group: String?, offset: Int) -> [Slice] {
     let all = entries
-    if let group { return paged(all.filter { Self.group(of: $0) == group }, group: group, offset: offset) }
+    let page = { Page.formats(group: group, offset: $0) }
+    if let group { return paged(all.filter { Self.group(of: $0) == group }, offset: offset, page: page) }
     guard all.count > Self.maxSlices else { return all }
     var kinds: [String] = []
     for name in all.compactMap(Self.group(of:)) where !kinds.contains(name) { kinds.append(name) }
@@ -210,18 +248,18 @@ public final class WheelModel {
       return members.count == 1 ? members[0] : Slice(Self.groupTitle(name), nil, .group(name))
     }
     // With too many kinds to stand beside a format and More, they are paged like the formats.
-    guard others.count < Self.maxSlices - 1 else { return paged(own + others, group: nil, offset: offset) }
-    return paged(own, then: others, group: nil, offset: offset)
+    guard others.count < Self.maxSlices - 1 else { return paged(own + others, offset: offset, page: page) }
+    return paged(own, then: others, offset: offset, page: page)
   }
 
   /// A page of `list`, with a last slice that opens the next page. The slices in `others` are on the first page only.
-  private func paged(_ list: [Slice], then others: [Slice] = [], group: String?, offset: Int) -> [Slice] {
+  private func paged(_ list: [Slice], then others: [Slice] = [], offset: Int, page: (Int) -> Page) -> [Slice] {
     guard list.count + others.count > Self.maxSlices else { return list + others }
     let room = Self.maxSlices - 1, first = room - others.count, rest = list.count - first
     // The later pages share what is left evenly, so none has a single format.
     let pages = (rest + room - 1) / room
     let end = offset + (offset == 0 ? first : (rest + pages - 1) / pages)
-    let more = Slice("More", nil, .more(group: group, offset: end < list.count ? end : 0))
+    let more = Slice("More", nil, .more(page(end < list.count ? end : 0)))
     return list.dropFirst(offset).prefix(end - offset) + (offset == 0 ? others : []) + [more]
   }
 
@@ -242,12 +280,15 @@ public final class WheelModel {
     switch page {
     case .home: "Mold"
     case .quality: "Quality"
+    case .settings: "Settings"
+    case .shortcuts: "Shortcut"
     case .reading: "Reading \(subject)"
     case .formats(nil, let offset): offset == 0 ? "Formats for \(subject)" : "More formats for \(subject)"
     case .formats(let group?, let offset):
       offset == 0 ? "\(Self.groupTitle(group)) formats" : "More \(group == "model" ? "3D" : group) formats"
     case .converting: "Converting \(subject) to \(target)"
     case .done: "Results"
+    case .errors(let offset): offset == 0 ? "Errors" : "More errors"
     }
   }
 
@@ -258,7 +299,7 @@ public final class WheelModel {
     // Also while the green closes the circle: the click ends that and shows the results, as stopping does.
     case .converting: .stop
     case .done: .close
-    case .quality, .reading, .formats: trail.isEmpty ? .close : .back
+    case .quality, .settings, .shortcuts, .reading, .formats, .errors: trail.isEmpty ? .close : .back
     }
   }
 
@@ -267,6 +308,9 @@ public final class WheelModel {
     if let note { return note }
     switch page {
     case .home, .quality: return nil
+    case .settings: return settings.loginNotice
+    case .shortcuts: return settings.shortcutNotice
+    case .errors: return reason
     case .reading, .formats: return subject
     case .converting: return "\(subject) to \(target)"
     case .done: return result
@@ -284,6 +328,19 @@ public final class WheelModel {
     return outputs.count == 1 ? "Saved to \(converted.folder)" : "\(outputs.count) files saved to \(converted.folder)"
   }
 
+  /// Why the file pointed at failed. It is the only text that follows the pointer.
+  private var reason: String {
+    if let failure = highlightedFailure { return failure.reason }
+    return failures.count == 1 ? failures[0].reason : "Point at a file to see why it failed"
+  }
+
+  private var highlightedFailure: Failure? {
+    guard case .errors = page, let highlighted else { return nil }
+    let slices = slices
+    guard slices.indices.contains(highlighted), case .error(let failure) = slices[highlighted].action else { return nil }
+    return failure
+  }
+
   private var subject: String {
     files.count == 1 ? files[0].lastPathComponent : "\(files.count) files"
   }
@@ -294,7 +351,14 @@ public final class WheelModel {
   public func prepareToOpen() {
     highlighted = nil
     note = nil
-    if page != .converting, page != .done {
+    switch page {
+    case .converting, .done: break
+    case .errors, .settings, .shortcuts:
+      // Opened from the results, so those are still there.
+      let hasResults = trail.contains { $0.page == .done }
+      trail = []
+      go(hasResults ? .done : .home)
+    default:
       // Files that were still being read when the wheel closed must not turn the page later.
       work?.cancel()
       trail = []
@@ -305,7 +369,7 @@ public final class WheelModel {
   public func load(_ urls: [URL]) {
     let urls = urls.filter(\.isFileURL)
     guard !urls.isEmpty, page != .converting else { return }
-    let hadResults = page == .done
+    let hadResults = page == .done || trail.contains { $0.page == .done }
     files = urls
     formats = []
     // Files that no slice asked for, such as dropped ones, leave nothing to go back to.
@@ -348,18 +412,34 @@ public final class WheelModel {
       finish()
     case .saveTo: host?.chooseFolder()
     case .quality: enter(.quality, from: index)
-    case .settings: host?.showSettings()
+    case .settings: enterSettings(from: index)
+    case .shortcuts: enter(.shortcuts, from: index)
+    case .setShortcut(let shortcut):
+      // Picked already, but macOS has to allow it first.
+      if shortcut == settings.shortcut, settings.needsPermission {
+        host?.openAccessibilitySettings()
+      } else {
+        host?.use(shortcut)
+      }
+    case .toggleLogin:
+      if settings.login == .needsApproval { host?.openLoginSettings() } else { host?.setOpensAtLogin(settings.login == .off) }
+    case .about: showVersion()
+    case .quit: host?.quit()
     case .setQuality(let value): quality = value
     case .group(let name): enter(.formats(group: name, offset: 0), from: index)
-    case .errors: host?.showErrors(failures)
-    case .more(let group, let offset):
-      let next = Page.formats(group: group, offset: offset)
-      if offset > 0 {
-        enter(next, from: index)
-      } else {
-        // Round to the first page, which goes back to where it did before.
-        if let at = trail.firstIndex(where: { $0.page == next }) { trail.removeSubrange(at...) }
+    case .errors: enter(.errors(offset: 0), from: index)
+    // Keeps the reason when the pointer moves on.
+    case .error(let failure): note = failure.reason
+    case .copyErrors:
+      host?.copy(failures.map { "\($0.file.lastPathComponent)\n\($0.message)" }.joined(separator: "\n\n"))
+      note = "Copied"
+    case .more(let next):
+      // Round to the first page, which goes back to where it did before.
+      if let at = trail.firstIndex(where: { $0.page == next }) {
+        trail.removeSubrange(at...)
         go(next)
+      } else {
+        enter(next, from: index)
       }
     case .format(let format): convert(to: format.id, title: format.title, combine: false, from: index)
     case .combine: convert(to: "pdf", title: "one PDF", combine: true, from: index)
@@ -368,6 +448,42 @@ public final class WheelModel {
       trail = []
       go(.home)
     }
+  }
+
+  /// Opens the settings from any page. False while files are being read or converted.
+  @discardableResult
+  public func showSettings() -> Bool {
+    note = nil
+    switch page {
+    case .reading, .converting: return false
+    case .settings: break
+    default:
+      if let at = trail.lastIndex(where: { $0.page == .settings }) {
+        // One of its own pages is open.
+        trail.removeSubrange((at + 1)...)
+        goBack()
+      } else {
+        let index = slices.firstIndex { $0.action == .settings }
+        enterSettings(from: index ?? highlighted ?? 0)
+      }
+    }
+    return true
+  }
+
+  /// Opens the shortcuts, inside the settings.
+  public func showShortcuts() {
+    guard showSettings(), let index = slices.firstIndex(where: { $0.action == .shortcuts }) else { return }
+    press(index)
+  }
+
+  public func showVersion() { note = "Mold \(settings.version)" }
+
+  /// Shows a message under the wheel until the next step.
+  public func tell(_ message: String) { note = message }
+
+  private func enterSettings(from index: Int) {
+    host?.refreshSettings()
+    enter(.settings, from: index)
   }
 
   /// Esc or a click in the hole: one step back, then close.
@@ -446,6 +562,7 @@ public final class WheelModel {
         isFinishing = true
         try? await Task.sleep(for: .seconds(WheelMotion.fillDuration + 0.05))
       }
+      note = nil
       trail = []
       go(.done)
     }

@@ -195,7 +195,12 @@ let photo = URL(filePath: "/tmp/Harbor at dusk.heic")
     let host = WheelFakeHost()
     m.host = host
     m.press(2)
-    #expect(host.errors == [Failure(file: photo, message: "Broken file")] && m.page == .done)
+    #expect(m.page == .errors(offset: 0) && m.caption == "Harbor at dusk.heic: Broken file")
+    #expect(m.slices.map(\.title) == ["Harbor at dusk.heic", "Copy List"] && m.hole == .back)
+    m.press(1)
+    #expect(host.text == "Harbor at dusk.heic\nBroken file" && m.caption == "Copied")
+    m.back()
+    #expect(m.page == .done && m.returnedTo == 2)
     m.load([photo, photo])
     await settle { m.slices.count == 3 }
     m.press(1)
@@ -238,13 +243,123 @@ let photo = URL(filePath: "/tmp/Harbor at dusk.heic")
   @Test func homeShowsWhatIsSet() throws {
     let host = WheelFakeHost(), m = model(formats(3))
     m.host = host
-    #expect(m.slices.map(\.title) == ["Choose…", "Paste", "Quality", "Settings…", "Save To…", "Last File"])
+    #expect(m.slices.map(\.title) == ["Choose…", "Paste", "Quality", "Settings", "Save To…", "Last File"])
     #expect(m.slices.allSatisfy { $0.symbol != nil } && m.pageTitle == "Mold" && m.hole == .empty)
     #expect(m.slices[2].detail == "Balanced" && m.slices[4].detail == "Downloads" && !m.slices[5].isEnabled)
     m.folder = URL(filePath: "/tmp/Holiday photos", directoryHint: .isDirectory)
     #expect(m.slices[4].detail == "Holiday photos")
-    try press("Settings…", m)
-    #expect(host.settingsShown == 1 && m.page == .home)
+  }
+
+  @Test func settingsAreInTheWheel() throws {
+    let host = WheelFakeHost(), m = model(formats(3))
+    m.host = host
+    try press("Settings", m)
+    #expect(m.page == .settings && m.pageTitle == "Settings" && m.hole == .back && m.caption == nil && host.refreshed == 1)
+    #expect(m.slices.map(\.title) == ["Shortcut", "Open at Login", "About", "Quit"])
+    #expect(m.slices.map(\.detail) == ["⌃⌥ Click", "Off", nil, nil])
+    m.settings.version = "1.2"
+    try press("About", m)
+    #expect(m.caption == "Mold 1.2")
+    try press("Quit", m)
+    #expect(host.quits == 1)
+    try press("Shortcut", m)
+    #expect(m.slices.map(\.title) == Shortcut.all.map(\.name) && m.slices.map(\.isOn) == [true, false, false, false])
+    let turn = m.turn
+    try press("⌃⌘ M", m)
+    #expect(host.used == [.standIn] && m.turn == turn, "it stays on the page")
+    m.back()
+    #expect(m.page == .settings && m.returnedTo == 0)
+    m.back()
+    #expect(m.page == .home && m.returnedTo == 3)
+  }
+
+  @Test func settingsSayWhatIsWrong() throws {
+    let host = WheelFakeHost(), m = model(formats(3))
+    m.host = host
+    m.showShortcuts()
+    #expect(m.page == .shortcuts && m.caption == nil)
+    m.settings.needsPermission = true
+    #expect(m.caption?.contains("Control\u{2011}Command\u{2011}M") == true)
+    m.press(0)
+    #expect(host.opened == ["accessibility"] && host.used.isEmpty)
+    m.press(3)
+    #expect(host.used.map(\.name) == ["⌥ Space"])
+    m.settings.shortcut = host.used[0]
+    m.settings.needsPermission = false
+    m.settings.isShortcutTaken = true
+    #expect(m.caption == "macOS or another app already uses Option\u{2011}Space. Choose another shortcut.")
+    m.back()
+    #expect(m.page == .settings && m.caption == nil)
+    try press("Open at Login", m)
+    m.settings.login = .on
+    #expect(m.slices[1].detail == "On")
+    try press("Open at Login", m)
+    #expect(host.login == [true, false])
+    m.settings.login = .needsApproval
+    #expect(m.caption?.contains("Login Items") == true)
+    try press("Open at Login", m)
+    #expect(host.opened == ["accessibility", "login"])
+  }
+
+  /// Command-Comma and the menu open the settings from anywhere, and back leads to where you were.
+  @Test func settingsOpenFromEveryPage() async throws {
+    let m = model(formats(12), fails: true)
+    m.showSettings()
+    m.showShortcuts()
+    #expect(m.page == .shortcuts)
+    m.showSettings()
+    #expect(m.page == .settings && m.returnedTo == 0)
+    m.back()
+    #expect(m.page == .home && m.returnedTo == 3)
+    m.load([photo])
+    #expect(!m.showSettings() && m.page == .reading)
+    await settle { m.page == .formats(group: nil, offset: 0) }
+    #expect(m.showSettings())
+    m.back()
+    #expect(m.page == .formats(group: nil, offset: 0) && m.returnedTo != nil)
+    m.press(0)
+    #expect(!m.showSettings() && m.page == .converting)
+    await settle { m.page == .done }
+    // Closing the wheel on a page behind the results keeps them.
+    for open in [{ _ = m.showSettings() }, { m.showShortcuts() }, { m.press(2) }] {
+      open()
+      #expect(m.page != .done)
+      m.prepareToOpen()
+      #expect(m.page == .done && m.hole == .close)
+    }
+  }
+
+  @Test func everyFailureCanBeRead() async throws {
+    let files = (0..<20).map { URL(filePath: "/tmp/photo \($0).heic") }, m = model(formats(2), fails: true)
+    m.load(files)
+    await settle { m.slices.count == 3 }
+    m.press(0)
+    await settle { m.page == .done }
+    try press("Errors", m)
+    var read: Set<String> = []
+    for page in 0..<4 {
+      #expect(m.slices.count <= 8 && m.slices.last?.title == "More")
+      #expect(m.caption == "Point at a file to see why it failed")
+      for (index, slice) in m.slices.enumerated() where slice.isName {
+        m.highlighted = index
+        #expect(m.caption == "\(slice.title): Broken file")
+        read.insert(slice.title)
+      }
+      if read.count == 20 { break }
+      #expect(page < 3)
+      try press("More", m)
+    }
+    #expect(read.count == 20)
+    m.press(0)
+    m.highlighted = nil
+    #expect(m.caption?.hasSuffix(": Broken file") == true, "a click keeps the reason")
+    let kept = m.caption
+    m.highlighted = 1
+    #expect(m.caption != kept && m.caption == "\(m.slices[1].title): Broken file")
+    try press("More", m)
+    #expect(m.page == .errors(offset: 0))
+    m.back()
+    #expect(m.page == .done)
   }
 
   @Test func pickingAQualityStaysOnThePage() throws {
@@ -445,17 +560,25 @@ let photo = URL(filePath: "/tmp/Harbor at dusk.heic")
 final class WheelFakeHost: WheelHost {
   var clipboard: [URL] = []
   var dismissed = 0
-  var settingsShown = 0
+  var refreshed = 0
+  var quits = 0
+  var text = ""
+  var used: [Shortcut] = []
+  var login: [Bool] = []
+  var opened: [String] = []
   var revealed: [URL] = []
-  var errors: [Failure] = []
   var onChoose: () -> Void = {}
   func chooseFiles() { onChoose() }
   func filesOnClipboard() -> [URL] { clipboard }
   func chooseFolder() { onChoose() }
   func reveal(_ urls: [URL]) { revealed = urls }
   func copy(_ urls: [URL]) {}
-  func showErrors(_ failures: [Failure]) { errors = failures }
-  func showSettings() { settingsShown += 1 }
+  func copy(_ text: String) { self.text = text }
+  func refreshSettings() { refreshed += 1 }
+  func use(_ shortcut: Shortcut) { used.append(shortcut) }
+  func openAccessibilitySettings() { opened.append("accessibility") }
+  func setOpensAtLogin(_ isOn: Bool) { login.append(isOn) }
+  func openLoginSettings() { opened.append("login") }
   func dismiss() { dismissed += 1 }
-  func quit() {}
+  func quit() { quits += 1 }
 }

@@ -180,7 +180,7 @@ final class WheelInputView: NSView {
     guard event.type == .keyDown, let command = WheelCommand(event) else { return super.performKeyEquivalent(with: event) }
     guard model.isOpen, !event.isARepeat else { return true }
     switch command {
-    case .settings: if !model.press(.settings) { model.host?.showSettings() }
+    case .settings: if !model.showSettings() { refuse() }
     case .close: model.host?.dismiss()
     case .quit: model.host?.quit()
     case .stop: model.back()

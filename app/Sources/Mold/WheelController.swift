@@ -9,9 +9,8 @@ final class WheelController: NSObject, WheelHost {
   private let panel: WheelPanel
   private let hotKey = HotKey()
   private let clickTap = ClickTap()
-  private let settings = SettingsModel()
+  private var settings: WheelSettings { model.settings }
   private var permissionCheck: Timer?
-  /// Asks for the permission, or says that the shortcut is taken.
   private var request: PermissionPanel?
   private var outsideClicks: Any?
   private var openedAt = Date.distantPast
@@ -20,6 +19,7 @@ final class WheelController: NSObject, WheelHost {
   /// Files another app sent while a file dialog was open.
   private var sentFiles: [URL] = []
   private var loginRead: Task<Void, Never>?
+  private var askedToQuit = Date.distantPast
 
   init(model: WheelModel) {
     self.model = model
@@ -46,14 +46,8 @@ final class WheelController: NSObject, WheelHost {
       guard let self, isVisible, let index = model.highlighted else { return }
       model.press(index)
     }
-    settings.choose = { [weak self] in
-      $0.choose()
-      self?.useShortcut()
-    }
-    settings.setOpensAtLogin = { [weak self] in self?.setOpensAtLogin($0) }
-    settings.refresh = { [weak self] in self?.refreshSettings() }
-    settings.openAccessibilitySettings = { Self.openAccessibilitySettings() }
-    settings.openLoginSettings = { LoginItem.openSystemSettings() }
+    settings.version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    readLogin()
     useShortcut()
     if !isQuiet { tellAboutShortcut() }
     NotificationCenter.default.addObserver(
@@ -82,8 +76,6 @@ final class WheelController: NSObject, WheelHost {
     closing?.invalidate()
     closing = nil
     closeRequest()
-    // The wheel is open again, so closing the error list has nothing left to bring back.
-    ErrorReport.onClose = nil
     let cursor = NSEvent.mouseLocation
     let screen = Self.screen(at: place ?? cursor)
     let center = screen.map { WheelGeometry.center(cursor: place ?? cursor, visible: $0.visibleFrame) } ?? cursor
@@ -198,32 +190,27 @@ final class WheelController: NSObject, WheelHost {
   var isAskingForPermission: Bool { request != nil }
 
   /// Asks for the permission until the answer is "Not Now", and says once that a shortcut is taken.
-  /// Settings always shows both.
+  /// The settings always show both.
   private func tellAboutShortcut() {
     let defaults = UserDefaults.standard
     if settings.needsPermission, !defaults.bool(forKey: "permissionLater") {
-      show(PermissionPanel(
+      let panel = PermissionPanel(
         isStandInTaken: isShortcutTaken,
         onOpenSettings: { [weak self] in
           self?.closeRequest()
-          Self.openAccessibilitySettings()
+          self?.openAccessibilitySettings()
         },
         onLater: { [weak self] in
           defaults.set(true, forKey: "permissionLater")
           self?.open()
-        }))
+        })
+      request = panel
+      panel.show()
     } else if isShortcutTaken, defaults.string(forKey: "toldTaken") != shortcut.id {
       defaults.set(shortcut.id, forKey: "toldTaken")
-      show(PermissionPanel(
-        taken: shortcut,
-        onChoose: { [weak self] in self?.showSettings() },
-        onLater: { [weak self] in self?.closeRequest() }))
+      open()
+      model.showShortcuts()
     }
-  }
-
-  private func show(_ panel: PermissionPanel) {
-    request = panel
-    panel.show()
   }
 
   private func closeRequest() {
@@ -231,34 +218,43 @@ final class WheelController: NSObject, WheelHost {
     request = nil
   }
 
-  private static func openAccessibilitySettings() {
-    let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-    if let url = URL(string: page) { NSWorkspace.shared.open(url) }
-  }
-
   // MARK: Settings
 
+  /// For the menu, with no wheel open.
   func showSettings() {
     guard !isInDialog else { return NSApp.activate() }
-    dismiss()
-    closeRequest()
-    refreshSettings()
-    SettingsWindow.show(settings)
+    if !isVisible { open() }
+    model.showSettings()
   }
 
-  private func refreshSettings() {
+  func showAbout() {
+    showSettings()
+    if model.page == .settings { model.showVersion() }
+  }
+
+  func refreshSettings() {
     // The keys may be free again, or the permission may have been taken away.
     if isShortcutTaken || (clickTap.isRunning && !ClickTap.isAllowed) { useShortcut() }
+    readLogin()
+  }
+
+  /// It can also be changed in System Settings. Asking is too slow for the main thread.
+  private func readLogin() {
     loginRead?.cancel()
     loginRead = Task { [settings] in
-      let state = await Task.detached(priority: .utility) { LoginItem.state }.value
+      let state = await Task.detached(priority: .userInitiated) { LoginItem.state }.value
       guard !Task.isCancelled, state != settings.login else { return }
       settings.login = state
       settings.loginProblem = nil
     }
   }
 
-  private func setOpensAtLogin(_ isOn: Bool) {
+  func use(_ shortcut: Shortcut) {
+    shortcut.choose()
+    useShortcut()
+  }
+
+  func setOpensAtLogin(_ isOn: Bool) {
     loginRead?.cancel()
     var problem: String?
     do { try LoginItem.set(isOn) } catch { problem = error.localizedDescription }
@@ -266,16 +262,37 @@ final class WheelController: NSObject, WheelHost {
     settings.loginProblem = (settings.login == .on) == isOn ? nil : problem
   }
 
-  // MARK: WheelHost
-
-  /// The wheel comes back when the list closes, if the list was opened from the wheel.
-  func showErrors(_ failures: [Failure]) {
-    guard !failures.isEmpty else { return }
-    let place = isVisible ? center : nil
+  func openLoginSettings() {
     dismiss()
-    ErrorReport.onClose = place.map { place in { [weak self] in self?.open(at: place) } }
-    ErrorReport.show(failures)
+    LoginItem.openSystemSettings()
   }
+
+  func openAccessibilitySettings() {
+    dismiss()
+    let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+    if let url = URL(string: page) { NSWorkspace.shared.open(url) }
+  }
+
+  // MARK: Quitting during a conversion
+
+  /// Asks under the wheel. True when it has asked already, so quitting again is the answer.
+  func isQuitConfirmed() -> Bool {
+    let question = "Still converting. Quit again to stop and quit Mold."
+    // The menu bar's menu closes the wheel, so the question also counts for a moment after that.
+    if model.note == question, isVisible || Date.now.timeIntervalSince(askedToQuit) < 10 { return true }
+    askedToQuit = .now
+    // Once a menu has closed, so that it doesn't take the keyboard from the wheel.
+    RunLoop.main.perform(inModes: [.default]) { [self] in
+      MainActor.assumeIsolated {
+        guard model.page == .converting else { return }
+        if !isVisible { open() }
+        model.tell(question)
+      }
+    }
+    return false
+  }
+
+  // MARK: WheelHost
 
   /// Also called from the menu bar, with no wheel open. Then only picking files opens it.
   func chooseFiles() {
@@ -334,6 +351,10 @@ final class WheelController: NSObject, WheelHost {
   func copy(_ urls: [URL]) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.writeObjects(urls as [NSURL])
+  }
+  func copy(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
   }
   func quit() { NSApp.terminate(nil) }
 }

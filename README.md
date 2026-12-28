@@ -69,16 +69,16 @@ To allow the click, turn on Mold in **System Settings > Privacy & Security > Acc
 
 In Finder you can also right-click a file and choose **Services > Convert with Mold**.
 
-When your files are ready, **Show in Finder** and **Copy** give you the results, and **Convert Again** makes another format from the same files. If a file couldn't be converted, **Errors** lists it with the reason.
+When your files are ready, **Show in Finder** and **Copy** give you the results, and **Convert Again** makes another format from the same files. If a file couldn't be converted, **Errors** shows a slice for it. Point at the slice to read the reason, or click **Copy List** to copy them all.
 
-You can close the wheel while Mold works. The ring in the menu bar fills up, and a notification tells you when it's done. If you quit too early, Mold asks first.
+You can close the wheel while Mold works. The ring in the menu bar fills up, and a notification tells you when it's done. If you quit too early, the wheel asks you to quit again.
 
-Results go to Downloads. Pick another folder with **Save To…**. In **Settings…** (Command-Comma) you can choose another shortcut and open Mold at login, when only the ring appears.
+Results go to Downloads. Pick another folder with **Save To…**. In **Settings** (Command-Comma) you can choose another shortcut and open Mold at login, when only the ring appears.
 
 <div align="center">
 <table>
 <tr>
-<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png"><img src="docs/images/home-light.png" width="200" alt="The home wheel: Choose…, Paste, Quality, Settings…, Save To…, Last File"></picture></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png"><img src="docs/images/home-light.png" width="200" alt="The home wheel: Choose…, Paste, Quality, Settings, Save To…, Last File"></picture></td>
 <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/formats-dark.png"><img src="docs/images/formats-light.png" width="200" alt="Formats for a photo: JPEG, PNG, WebP, AVIF, TIFF, Document, Archive, More"></picture></td>
 <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/converting-dark.png"><img src="docs/images/converting-light.png" width="200" alt="Green glass fills the wheel while a file converts"></picture></td>
 <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/done-dark.png"><img src="docs/images/done-light.png" width="200" alt="The finished wheel: Show in Finder, Copy, Convert Again, New Files"></picture></td>

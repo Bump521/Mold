@@ -1,7 +1,7 @@
 import AppKit
 import MoldWheel
 
-/// Asks before quitting stops a conversion.
+/// Asks before logging out stops a conversion. Otherwise the wheel asks.
 @MainActor
 final class QuitQuestion {
   enum Answer { case stop, keepConverting, finished }
@@ -14,19 +14,15 @@ final class QuitQuestion {
 
   var isAsking: Bool { alert != nil }
 
-  func ask(files: [URL], folder: URL, isLoggingOut: Bool, patience: Int = logoutPatience) -> Answer {
-    let alert = Self.makeAlert(files: files, folder: folder, isLoggingOut: isLoggingOut, patience: patience)
+  func ask(files: [URL], folder: URL, patience: Int = logoutPatience) -> Answer {
+    let alert = Self.makeAlert(files: files, folder: folder, patience: patience)
     self.alert = alert
     defer { self.alert = nil }
-    var deadline: Timer?
-    if isLoggingOut {
-      let timer = Timer(timeInterval: Double(patience), repeats: false) { _ in
-        MainActor.assumeIsolated { Self.end(Self.outOfTime) }
-      }
-      RunLoop.main.add(timer, forMode: .common)
-      deadline = timer
+    let deadline = Timer(timeInterval: Double(patience), repeats: false) { _ in
+      MainActor.assumeIsolated { Self.end(Self.outOfTime) }
     }
-    defer { deadline?.invalidate() }
+    RunLoop.main.add(deadline, forMode: .common)
+    defer { deadline.invalidate() }
     NSApp.activate()
     let placement = Self.place(alert)
     defer { placement?.end() }
@@ -45,22 +41,22 @@ final class QuitQuestion {
     alert?.window.orderFrontRegardless()
   }
 
-  static func makeAlert(files: [URL], folder: URL, isLoggingOut: Bool, patience: Int) -> NSAlert {
+  static func makeAlert(files: [URL], folder: URL, patience: Int) -> NSAlert {
     let alert = NSAlert()
     alert.messageText = "Stop converting and quit?"
-    alert.informativeText = text(files: files, folder: folder, isLoggingOut: isLoggingOut, patience: patience)
+    alert.informativeText = text(files: files, folder: folder, patience: patience)
     // AppKit then lets Escape choose Cancel, and Return nothing.
     alert.addButton(withTitle: "Stop and Quit").hasDestructiveAction = true
     alert.addButton(withTitle: "Cancel")
     return alert
   }
 
-  static func text(files: [URL], folder: URL, isLoggingOut: Bool, patience: Int) -> String {
+  static func text(files: [URL], folder: URL, patience: Int) -> String {
     let name = FileManager.default.displayName(atPath: folder.path)
     let loss = files.count == 1
       ? "\(files[0].lastPathComponent) hasn't been converted yet. The original stays as it is."
       : "Files that are already converted stay in \(name). The others won't be converted."
-    return isLoggingOut ? "\(loss)\n\nIf you do nothing, Mold stops and quits in \(patience) seconds." : loss
+    return "\(loss)\n\nIf you do nothing, Mold stops and quits in \(patience) seconds."
   }
 
   /// Whether macOS is quitting Mold because the person logs out, restarts or shuts down.

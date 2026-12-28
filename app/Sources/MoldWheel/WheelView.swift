@@ -112,7 +112,14 @@ public struct WheelView: View {
   private var isConverting: Bool { model.page == .converting }
 
   /// Whether the text is a message to read, not a file's name.
-  private var isMessage: Bool { model.note != nil || (model.page == .done && model.outputs.isEmpty) }
+  private var isMessage: Bool {
+    if model.note != nil { return true }
+    return switch model.page {
+    case .done: model.outputs.isEmpty
+    case .settings, .shortcuts, .errors: true
+    default: false
+    }
+  }
 }
 
 /// The text under or above the wheel. It grows away from the wheel.

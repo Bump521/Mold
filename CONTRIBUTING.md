@@ -22,7 +22,7 @@ Some media tests use FFmpeg from Homebrew.
 ## Where things are
 
 - `app/Sources/MoldWheel` is the wheel: geometry, motion, drawing and input
-- `app/Sources/Mold` is everything that touches the system: the menu bar, windows, shortcuts, permissions and notifications
+- `app/Sources/Mold` is everything that touches the system: the menu bar, file dialogs, shortcuts, permissions and notifications
 - `engine/` converts files. [engine/CONTRACT.md](engine/CONTRACT.md) describes what the app can rely on
 
 ## Pull requests

@@ -12,8 +12,12 @@ final class FakeHost: WheelHost {
   func chooseFolder() {}
   func reveal(_ urls: [URL]) { revealed = urls }
   func copy(_ urls: [URL]) {}
-  func showErrors(_ failures: [Failure]) {}
-  func showSettings() {}
+  func copy(_ text: String) {}
+  func refreshSettings() {}
+  func use(_ shortcut: Shortcut) {}
+  func openAccessibilitySettings() {}
+  func setOpensAtLogin(_ isOn: Bool) {}
+  func openLoginSettings() {}
   func dismiss() { dismissed += 1 }
   func quit() {}
 }

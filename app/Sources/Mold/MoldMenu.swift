@@ -36,20 +36,22 @@ final class MoldMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
     case #selector(quit): true
-    case #selector(chooseFiles): NSApp.modalWindow == nil && wheel.model.page != .converting
+    case #selector(chooseFiles), #selector(showSettings), #selector(showAbout): NSApp.modalWindow == nil && wheel.model.page != .converting
     // A file dialog or a question has to be answered first.
     default: NSApp.modalWindow == nil
     }
   }
 
   /// Once the menu has closed, so that it doesn't take the keyboard from the wheel.
-  @objc private func openWheel() {
-    RunLoop.main.perform(inModes: [.default]) { [wheel] in MainActor.assumeIsolated { wheel.open() } }
+  private func afterMenu(_ action: @escaping @MainActor (WheelController) -> Void) {
+    RunLoop.main.perform(inModes: [.default]) { [wheel] in MainActor.assumeIsolated { action(wheel) } }
   }
 
+  @objc private func openWheel() { afterMenu { $0.open() } }
+
   @objc func chooseFiles() { wheel.chooseFiles() }
-  @objc func showSettings() { wheel.showSettings() }
-  @objc func showAbout() { AboutPanel.show() }
+  @objc func showSettings() { afterMenu { $0.showSettings() } }
+  @objc func showAbout() { afterMenu { $0.showAbout() } }
   @objc private func quit() { NSApp.terminate(nil) }
 }
 

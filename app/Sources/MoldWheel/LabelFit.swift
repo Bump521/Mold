@@ -19,14 +19,16 @@ struct LabelFit: Equatable {
   private static var known: [[String]: LabelFit] = [:]
 
   static func page(_ slices: [Slice]) -> LabelFit {
-    let key = slices.map { "\($0.isOn ? "✓" : $0.symbol == nil ? "-" : "+")\($0.title)\n\($0.detail ?? "")" }
+    let key = slices.map { "\($0.isOn ? "✓" : $0.isName ? "n" : $0.symbol == nil ? "-" : "+")\($0.title)\n\($0.detail ?? "")" }
     if let fit = known[key] { return fit }
     // Any option on this page can be chosen next, so each leaves room for the checkmark.
     let isChoice = slices.contains(where: \.isOn)
     var size = sizes.last!, texts = slices.map(\.title)
-    for candidate in sizes {
+    // Files' names are cut to fit, so they don't decide the size. A smaller one shows more of them.
+    let hasNames = slices.contains(where: \.isName)
+    for candidate in sizes where !hasNames || candidate <= 12 {
       let fitting = slices.enumerated().map { index, slice in
-        breaks(slice.title).first {
+        slice.isName ? cutMiddle(slice.title, size: candidate, index: index, count: slices.count) : breaks(slice.title).first {
           // The second line is cut to fit, so it never makes the titles smaller.
           fits(
             $0, size: candidate, symbol: isChoice ? LabelLayout.checkmark : slice.symbol, detail: slice.detail.map { _ in "…" },
@@ -56,6 +58,26 @@ struct LabelFit: Equatable {
     // No slice holds more than this many letters.
     for length in stride(from: min(detail.count - 1, 40), to: 0, by: -1) {
       let short = detail.prefix(length).trimmingCharacters(in: .whitespaces) + "…"
+      if fits(short) { return short }
+    }
+    return "…"
+  }
+
+  /// A file's name on one line, or split where it has a gap. Too long for that, it loses its middle,
+  /// so that the ending still shows.
+  static func cutMiddle(_ name: String, size: CGFloat, index: Int, count: Int) -> String {
+    func fits(_ text: String) -> Bool { Self.fits(text, size: size, index: index, count: count) }
+    if fits(name) { return name }
+    let letters = Array(name)
+    let splits = letters.indices.dropFirst().filter { " _-.".contains(letters[$0]) || " _-".contains(letters[$0 - 1]) }
+      .map { (String(letters[..<$0]), String(letters[$0...]).trimmingCharacters(in: .whitespaces)) }
+      .filter { !$0.0.allSatisfy(\.isWhitespace) && !$0.1.isEmpty }
+      .sorted { max($0.0.count, $0.1.count) < max($1.0.count, $1.1.count) }
+    if let whole = splits.lazy.map({ $0.0 + "\n" + $0.1 }).first(where: fits) { return whole }
+    // No slice holds more than this many letters.
+    for length in stride(from: min(name.count - 1, 60), to: 1, by: -1) {
+      let short = name.prefix((length + 1) / 2).trimmingCharacters(in: .whitespaces) + "…\n"
+        + name.suffix(length / 2).trimmingCharacters(in: .whitespaces)
       if fits(short) { return short }
     }
     return "…"
