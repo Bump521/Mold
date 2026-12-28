@@ -177,28 +177,6 @@ let photo = URL(filePath: "/tmp/Harbor at dusk.heic")
     m.press(try #require(m.slices.firstIndex { $0.title == title }))
   }
 
-  @Test func settingsGoBackIntoTheSlicePressed() throws {
-    let host = WheelFakeHost(), m = model([])
-    m.host = host
-    try press("Settings", m)
-    #expect(m.returnedTo == nil, "going in builds up")
-    try press("Shortcut", m)
-    #expect(m.returnedTo == nil)
-    m.press(1)
-    #expect(m.page == .settings && m.returnedTo == 0 && host.shortcutIndex == 1)
-    let turn = m.turn
-    try press("At login", m)
-    #expect(m.turn == turn && m.slices[1].isOn, "switching an option turns no page")
-    m.back()
-    #expect(m.page == .home && m.returnedTo == 3)
-    try press("Quality", m)
-    #expect(m.returnedTo == nil)
-    m.press(2)
-    #expect(m.page == .home && m.returnedTo == 2)
-    m.back()
-    #expect(host.dismissed == 1)
-  }
-
   @Test func filesGoBackToTheSliceThatPickedThem() async throws {
     let host = WheelFakeHost(), m = model(formats(3))
     m.host = host
@@ -267,9 +245,6 @@ let photo = URL(filePath: "/tmp/Harbor at dusk.heic")
 
 @MainActor
 final class WheelFakeHost: WheelHost {
-  var shortcutNames = ["A", "B"]
-  var shortcutIndex = 0
-  var opensAtLogin = false
   var clipboard: [URL] = []
   var dismissed = 0
   var onChoose: () -> Void = {}
@@ -278,6 +253,8 @@ final class WheelFakeHost: WheelHost {
   func chooseFolder() {}
   func reveal(_ urls: [URL]) {}
   func copy(_ urls: [URL]) {}
+  func showErrors(_ failures: [Failure]) {}
+  func showSettings() {}
   func dismiss() { dismissed += 1 }
   func quit() {}
 }

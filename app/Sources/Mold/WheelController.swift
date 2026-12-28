@@ -118,8 +118,14 @@ final class WheelController: NSObject, WheelHost {
 
   // MARK: WheelHost
 
+  func showErrors(_ failures: [Failure]) { ErrorReport.show(failures) }
+  func showSettings() {}
+
   private let shortcuts = Shortcut.all
-  var shortcutNames: [String] { shortcuts.map(\.name) }
+  /// The one that opens the wheel right now, or the stand-in while the click has no permission.
+  var shortcut: Shortcut { shortcuts[shortcutIndex] }
+  /// Another app already uses the shortcut, so it does nothing.
+  private(set) var isShortcutTaken = false
   var shortcutIndex: Int {
     get { min(max(UserDefaults.standard.integer(forKey: "shortcut"), 0), shortcuts.count - 1) }
     set {

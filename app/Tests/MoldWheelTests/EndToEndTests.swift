@@ -5,9 +5,6 @@ import Testing
 
 @MainActor
 final class FakeHost: WheelHost {
-  var shortcutNames = ["A", "B"]
-  var shortcutIndex = 0
-  var opensAtLogin = false
   var dismissed = 0
   var revealed: [URL] = []
   func chooseFiles() {}
@@ -15,6 +12,8 @@ final class FakeHost: WheelHost {
   func chooseFolder() {}
   func reveal(_ urls: [URL]) { revealed = urls }
   func copy(_ urls: [URL]) {}
+  func showErrors(_ failures: [Failure]) {}
+  func showSettings() {}
   func dismiss() { dismissed += 1 }
   func quit() {}
 }
@@ -80,8 +79,8 @@ final class FakeHost: WheelHost {
   }
 
   @Test func holeStepsBackThenCloses() throws {
-    try click("Settings")
-    #expect(model.page == .settings)
+    try click("Quality")
+    #expect(model.page == .quality)
     click(.zero)
     #expect(model.page == .home && host.dismissed == 0)
     click(.zero)
@@ -89,7 +88,7 @@ final class FakeHost: WheelHost {
   }
 
   @Test func clickOutsideTheCircleCloses() {
-    click(CGPoint(x: 190, y: -190))
+    click(CGPoint(x: 200, y: -200))
     #expect(host.dismissed == 1)
   }
 }

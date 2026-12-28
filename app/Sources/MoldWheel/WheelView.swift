@@ -18,7 +18,12 @@ struct Tone {
 }
 
 public struct WheelView: View {
-  public static let side: CGFloat = 420
+  /// The window: the wheel and the text above or below it.
+  public static let side: CGFloat = 460
+  /// The drawing area of the wheel itself, in the middle of the window.
+  static let ring: CGFloat = 420
+  /// How far the text can reach from the wheel's centre. With less room than this under it, it goes above.
+  public static let captionReach: CGFloat = 230
 
   var model: WheelModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -44,21 +49,11 @@ public struct WheelView: View {
     ZStack {
       if model.page == .reading {
         BusyRing(opening: opening)
-        .accessibilityElement()
-        .accessibilityLabel("Reading files")
       } else {
         GlassRing(
           opening: opening, turning: turning, returnedTo: model.returnedTo, slices: isConverting ? model.filling : model.slices,
           highlighted: model.highlighted, isDropTarget: model.isDropTarget, isBlank: isConverting
         )
-        .accessibilityLabel(isConverting ? "Converting" : "")
-        .accessibilityChildren {
-          ForEach(Array(model.slices.enumerated()), id: \.offset) { index, slice in
-            Button(slice.title) { model.press(index) }
-              .disabled(!slice.isEnabled)
-              .accessibilityAddTraits(slice.isOn ? .isSelected : [])
-          }
-        }
       }
       ZStack {
         if isConverting {
@@ -68,12 +63,13 @@ public struct WheelView: View {
         }
       }
       // A fixed size, so the green stays in place while it fades out.
-      .frame(width: Self.side, height: Self.side)
+      .frame(width: Self.ring, height: Self.ring)
       .modifier(WheelScale(opening: opening))
       .animation(.easeOut(duration: WheelMotion.turnDuration), value: isConverting)
       if let text = model.caption, opening >= 1 { caption(text) }
     }
     .frame(width: Self.side, height: Self.side)
+    .modifier(WheelAccessibility(model: model))
     .onChange(of: model.isOpen, initial: true) { _, open in
       if open {
         turning = 1
@@ -178,7 +174,7 @@ struct GlassRing: View, @preconcurrency Animatable {
         // While a page turns, the rest of the circle stays whole.
         if home == nil, turning < 1, opened - sweep > 0.02 {
           Color.clear
-            .frame(width: WheelView.side, height: WheelView.side)
+            .frame(width: WheelView.ring, height: WheelView.ring)
             .glassEffect(.regular, in: Piece(start: geometry.start + sweep, sweep: opened - sweep, scale: scale))
         }
       }
@@ -212,7 +208,7 @@ struct GlassSlice: View, @preconcurrency Equatable {
       .animation(.easeOut(duration: 0.18), value: isBlank)
       .scaleEffect(scale)
       .offset(x: center.x * scale, y: center.y * scale)
-      .frame(width: WheelView.side, height: WheelView.side)
+      .frame(width: WheelView.ring, height: WheelView.ring)
       .glassEffect(.regular.tint(tint), in: Piece(start: start, sweep: sweep, scale: scale))
   }
 
@@ -280,7 +276,7 @@ struct BusyRing: View, @preconcurrency Animatable {
   var body: some View {
     let scale = opening > 0.001 ? WheelMotion.scale(opening) : 0.001
     Orbit().scaleEffect(scale)
-      .frame(width: WheelView.side, height: WheelView.side)
+      .frame(width: WheelView.ring, height: WheelView.ring)
       .glassEffect(.regular, in: Piece(start: 0, sweep: WheelGeometry.turn, scale: scale))
   }
 }

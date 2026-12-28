@@ -4,19 +4,22 @@ import Observation
 public struct Slice: Identifiable, Equatable, Sendable {
   public enum Action: Equatable, Sendable {
     case choose, paste, showLast, saveTo, quality, settings
-    case setQuality(Double), shortcuts, setShortcut(Int), toggleLogin, quit
-    case group(String), format(Format), combine, more
-    case show, copy, another, startOver
+    case setQuality(Double)
+    case group(String), format(Format), combine, more(group: String?, offset: Int)
+    case show, copy, another, startOver, errors
   }
   public var title: String
+  /// A second, smaller line: the value a slice stands at, such as the folder's name.
+  public var detail: String?
   public var symbol: String?
   public var action: Action
   public var isOn = false
   public var isEnabled = true
   public var id: String { title }
 
-  public init(_ title: String, _ symbol: String? = nil, _ action: Action, isOn: Bool = false, isEnabled: Bool = true) {
+  public init(_ title: String, _ symbol: String? = nil, _ action: Action, detail: String? = nil, isOn: Bool = false, isEnabled: Bool = true) {
     self.title = title
+    self.detail = detail
     self.symbol = symbol
     self.action = action
     self.isOn = isOn
@@ -24,17 +27,27 @@ public struct Slice: Identifiable, Equatable, Sendable {
   }
 }
 
+/// A file that was not converted, and why.
+public struct Failure: Equatable, Sendable {
+  public let file: URL
+  public let message: String
+
+  public init(file: URL, message: String) {
+    self.file = file
+    self.message = message
+  }
+}
+
 /// System work the wheel asks its host to do.
 @MainActor
 public protocol WheelHost: AnyObject {
-  var shortcutNames: [String] { get }
-  var shortcutIndex: Int { get set }
-  var opensAtLogin: Bool { get set }
   func chooseFiles()
   func filesOnClipboard() -> [URL]
   func chooseFolder()
   func reveal(_ urls: [URL])
   func copy(_ urls: [URL])
+  func showErrors(_ failures: [Failure])
+  func showSettings()
   func dismiss()
   func quit()
 }
@@ -43,9 +56,21 @@ public protocol WheelHost: AnyObject {
 @Observable
 public final class WheelModel {
   public enum Page: Equatable, Sendable {
-    case home, quality, settings, shortcuts
+    case home, quality
     case reading, formats(group: String?, offset: Int)
     case converting, done
+  }
+
+  /// What a click in the hole does, and so what is drawn in it.
+  public enum Hole: Equatable, Sendable {
+    /// The first page: the hole is empty, and a click closes the wheel.
+    case empty
+    /// One step back.
+    case back
+    /// Stops the conversion.
+    case stop
+    /// Closes the wheel, where there is no page to go back to.
+    case close
   }
 
   public static let maxSlices = 8
@@ -59,7 +84,7 @@ public final class WheelModel {
   public private(set) var files: [URL] = []
   public private(set) var formats: [Format] = []
   public private(set) var outputs: [URL] = []
-  public private(set) var failures: [String] = []
+  public private(set) var failures: [Failure] = []
   /// nil while the engine has not reported a fraction.
   public private(set) var progress: Double?
   /// The files are saved and the green is closing the circle.
@@ -70,6 +95,10 @@ public final class WheelModel {
   public private(set) var filling: [Slice] = []
   public private(set) var note: String?
   public var highlighted: Int?
+  /// The slice the mouse button is held down on.
+  public var pressed: Int?
+  /// The line of text goes above the wheel when there is no room under it.
+  public var isCaptionAbove = false
   public var isDropTarget = false
   /// 1 when fully open.
   public var isOpen = false
@@ -85,8 +114,6 @@ public final class WheelModel {
   @ObservationIgnored private var trail: [Step] = []
   /// The slice being pressed while it picks files, so the pages that follow can go back to it.
   @ObservationIgnored private var opener: Step?
-  /// Changes when a setting read from the host does, because the host can't be observed.
-  private var hostChanges = 0
 
   private struct Step { let page: Page, index: Int }
   @ObservationIgnored private var lastFormat: (id: String, title: String, combine: Bool)?
@@ -117,16 +144,6 @@ public final class WheelModel {
       [("Best", 1.0), ("Balanced", 0.85), ("Small", 0.6)].map {
         Slice($0.0, nil, .setQuality($0.1), isOn: abs(quality - $0.1) < 0.01)
       }
-    case .settings:
-      [
-        Slice("Shortcut", "keyboard.fill", .shortcuts),
-        Slice("At login", "power", .toggleLogin, isOn: opensAtLogin),
-        Slice("Quit", "xmark", .quit),
-      ]
-    case .shortcuts:
-      (host?.shortcutNames ?? []).enumerated().map {
-        Slice($0.element, nil, .setShortcut($0.offset), isOn: $0.offset == host?.shortcutIndex)
-      }
     case .reading, .converting:
       []
     case .formats(let group, let offset):
@@ -134,11 +151,6 @@ public final class WheelModel {
     case .done:
       doneSlices
     }
-  }
-
-  private var opensAtLogin: Bool {
-    _ = hostChanges
-    return host?.opensAtLogin ?? false
   }
 
   private var doneSlices: [Slice] {
@@ -172,7 +184,7 @@ public final class WheelModel {
     }
     guard list.count > Self.maxSlices else { return list }
     let page = Array(list.dropFirst(offset).prefix(Self.maxSlices - 1))
-    return page + [Slice("More", "ellipsis", .more)]
+    return page + [Slice("More", "ellipsis", .more(group: group, offset: offset + Self.maxSlices - 1))]
   }
 
   private static func group(of slice: Slice) -> String? {
@@ -202,15 +214,20 @@ public final class WheelModel {
     }
   }
 
+  /// What the page is called, for VoiceOver.
+  public var pageTitle: String { "Mold" }
+
+  public var hole: Hole { page == .home ? .empty : .back }
+
   /// The one line of text under the wheel, or nil for none.
   public var caption: String? {
     if let note { return note }
     switch page {
-    case .home, .quality, .settings, .shortcuts: return nil
+    case .home, .quality: return nil
     case .reading, .formats: return subject
     case .converting: return lastFormat.map { "\(subject) to \($0.title)" }
     case .done:
-      if outputs.isEmpty { return failures.first ?? "Nothing was converted" }
+      if outputs.isEmpty { return failures.first?.message ?? "Nothing was converted" }
       let saved = outputs.count == 1 ? outputs[0].lastPathComponent : "\(outputs.count) files saved"
       return failures.isEmpty ? saved : "\(saved), \(failures.count) failed"
     }
@@ -274,19 +291,12 @@ public final class WheelModel {
       finish()
     case .saveTo: host?.chooseFolder()
     case .quality: enter(.quality, from: index)
-    case .settings: enter(.settings, from: index)
+    case .settings: host?.showSettings()
     case .setQuality(let value):
       quality = value
       goBack()
-    case .shortcuts: enter(.shortcuts, from: index)
-    case .setShortcut(let choice):
-      host?.shortcutIndex = choice
-      goBack()
-    case .toggleLogin:
-      host?.opensAtLogin.toggle()
-      hostChanges += 1
-    case .quit: host?.quit()
     case .group(let name): enter(.formats(group: name, offset: 0), from: index)
+    case .errors: host?.showErrors(failures)
     case .more:
       if case .formats(let group, let offset) = page {
         let total = group == nil ? entries.count : entries.filter { Self.group(of: $0) == group }.count
@@ -334,12 +344,6 @@ public final class WheelModel {
     if highlighted != enabled { highlighted = enabled }
   }
 
-  public func moveHighlight(by step: Int) {
-    let count = slices.count
-    guard count > 0 else { return }
-    highlighted = ((highlighted ?? (step > 0 ? -1 : 0)) + step + count) % count
-  }
-
   private func finish() {
     host?.dismiss()
     trail = []
@@ -362,7 +366,7 @@ public final class WheelModel {
     work = Task {
       var fractions: [URL: Double] = [:]
       var saved: [URL] = []
-      var failed: [String] = []
+      var failed: [Failure] = []
       for await event in stream {
         if Task.isCancelled { return }
         switch event {
@@ -373,7 +377,7 @@ public final class WheelModel {
         case .failed(let source, let message):
           // A failed file must not look like progress.
           fractions[source] = 0
-          failed.append(message)
+          failed.append(Failure(file: source, message: message))
         }
         if total > 1 || fractions.values.contains(where: { $0 < 1 }) || progress != nil {
           progress = min(fractions.values.reduce(0, +) / total, 1)

@@ -79,7 +79,7 @@ final class ScriptedConverter: Converter, @unchecked Sendable {
     await settle { model.progress == 0.5 }
     converter.send?.finish()
     await settle { model.page == .done }
-    #expect(!model.isFinishing && model.failures == ["Broken file"])
+    #expect(!model.isFinishing && model.failures == [Failure(file: a, message: "Broken file")])
   }
 
   @Test func cancellingNeverFills() async {

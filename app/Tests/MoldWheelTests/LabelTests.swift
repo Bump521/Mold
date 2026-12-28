@@ -29,7 +29,7 @@ import Testing
 
   @Test func aPageUsesOneSizeAndKeepsEveryLabelInside() {
     let names = ["M4A (AAC)", "WAV", "FLAC", "AIFF", "Apple Lossless", "OGG", "Opus"]
-    let slices = names.map { Slice($0, nil, .copy) } + [Slice("More", "ellipsis", .more)]
+    let slices = names.map { Slice($0, nil, .copy) } + [Slice("More", "ellipsis", .copy)]
     let fit = LabelFit.page(slices)
     #expect(fit.texts[4] == "Apple\nLossless" && fit.texts[1] == "WAV")
     #expect(fit.size >= 12)

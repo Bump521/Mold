@@ -96,7 +96,7 @@ final class GreenFillView: NSView {
   init(count: Int) {
     geometry = WheelGeometry(count: count)
     start = geometry.count == 1 ? 0 : geometry.start
-    let side = WheelView.side
+    let side = WheelView.ring
     super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
     wantsLayer = true
     // Nothing shows in the gaps between slices.
@@ -169,7 +169,7 @@ final class GreenFillView: NSView {
 
   /// Wheel paths have y down and start at the centre; layers have y up and start in a corner.
   private static func onLayer(_ path: Path) -> CGPath {
-    let half = WheelView.side / 2
+    let half = WheelView.ring / 2
     return path.applying(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: half, ty: half)).cgPath
   }
 }
