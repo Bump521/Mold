@@ -49,7 +49,7 @@ public enum Mold {
     let (stream, continuation) = AsyncStream<Event>.makeStream()
     let work = Task.detached(priority: .userInitiated) {
       await run(files.map(\.standardizedFileURL), target, folder.standardizedFileURL, options) {
-        continuation.yield($0)
+        if case .terminated = continuation.yield($0) { false } else { true }
       }
       continuation.finish()
     }
@@ -59,7 +59,7 @@ public enum Mold {
 
   private static func run(
     _ files: [URL], _ target: String, _ folder: URL, _ options: Options,
-    emit: @escaping @Sendable (Event) -> Void
+    emit: @escaping @Sendable (Event) -> Bool
   ) async {
     let sources = files.map(Source.init)
     // Loose files going into an archive, or a merged PDF, are one job.
@@ -90,29 +90,31 @@ public enum Mold {
         launch()
       }
     }
-    if !Task.isCancelled { emit(.done(succeeded: succeeded, failed: failed)) }
+    if !Task.isCancelled { _ = emit(.done(succeeded: succeeded, failed: failed)) }
   }
 
   private static func runJob(
     _ inputs: [Source], _ target: String, _ folder: URL, _ options: Options,
-    _ emit: @escaping @Sendable (Event) -> Void
+    _ emit: @escaping @Sendable (Event) -> Bool
   ) async -> Bool {
     let lead = inputs[0].url
-    let job = Job(options: options) { emit(.progress(source: lead, fraction: $0)) }
+    let job = Job(options: options) { _ = emit(.progress(source: lead, fraction: $0)) }
     return await withTaskCancellationHandler {
       await withCheckedContinuation { reply in
         // Conversions block, so they stay off Swift's cooperative threads.
         DispatchQueue.global(qos: .userInitiated).async {
           autoreleasepool {
-            emit(.started(source: lead))
+            _ = emit(.started(source: lead))
             do {
               let outputs = try job.perform(inputs, to: target, into: folder)
-              emit(.finished(source: lead, outputs: outputs))
+              // Stopped while the files were being put in place: nobody will hear of them, so they must not stay.
+              if !emit(.finished(source: lead, outputs: outputs)) {
+                for output in outputs { try? FileManager.default.removeItem(at: output) }
+              }
               reply.resume(returning: true)
             } catch {
               if !job.isCancelled {
-                let text = (error as? Failure)?.message ?? error.localizedDescription
-                emit(.failed(source: lead, message: text))
+                _ = emit(.failed(source: lead, message: Failure.message(for: error, inputs[0])))
               }
               reply.resume(returning: false)
             }

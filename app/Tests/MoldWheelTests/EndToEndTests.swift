@@ -32,6 +32,10 @@ final class FakeHost: WheelHost {
     model.folder = folder
     model.host = host
     panel = WheelPanel(model: model)
+    // Tests make no sound, whatever goes wrong in them.
+    let input = panel.contentView as! WheelInputView
+    input.refuse = {}
+    input.speaker.say = { _, _ in }
     model.isOpen = true
   }
 
@@ -65,16 +69,13 @@ final class FakeHost: WheelHost {
     let before = try Data(contentsOf: source)
     model.load([source])
     await settle { !model.slices.isEmpty && model.page != .home }
-    print("first page:", model.slices.map(\.title), "all:", model.formats.map(\.id))
-    if model.slices.contains(where: { $0.title == "Image" }) { try click("Image") }
-    let jpeg = try #require(model.formats.first { ["jpg", "jpeg"].contains($0.id) })
-    try click(jpeg.title)
+    try click("JPEG")
     await settle { model.page == .done }
     let output = try #require(model.outputs.first, "failed: \(model.failures)")
     let data = try Data(contentsOf: output)
     #expect(data.starts(with: [0xFF, 0xD8]))
     #expect(try Data(contentsOf: source) == before)
-    try click("Show")
+    try click("Show in Finder")
     #expect(host.revealed == [output] && host.dismissed == 1)
   }
 
@@ -85,6 +86,33 @@ final class FakeHost: WheelHost {
     #expect(model.page == .home && host.dismissed == 0)
     click(.zero)
     #expect(host.dismissed == 1)
+  }
+
+  /// Whenever the stop comes, the folder holds exactly the files the wheel tells of.
+  @Test func stoppingLosesNoFile() async throws {
+    let sources = try (0..<24).map { try picture("photo \($0).png") }
+    let saved = folder.appending(path: "Saved", directoryHint: .isDirectory)
+    model.folder = saved
+    var partly = 0
+    for round in 0..<40 {
+      try? FileManager.default.removeItem(at: saved)
+      model.load(sources)
+      await settle { if case .formats = model.page { true } else { false } }
+      try click("JPEG")
+      try await Task.sleep(for: .microseconds(round * 400))
+      click(.zero)
+      await settle { model.page != .converting }
+      // The conversions that were cut off need a moment to clear up.
+      try await Task.sleep(for: .milliseconds(60))
+      let found = (try? FileManager.default.contentsOfDirectory(atPath: saved.path)) ?? []
+      let told = model.page == .done ? model.outputs.map(\.lastPathComponent) : []
+      #expect(Set(found) == Set(told), "round \(round)")
+      if model.page == .done, told.count < sources.count {
+        partly += 1
+        #expect(model.caption == "\(told.count) of \(sources.count) saved")
+      }
+    }
+    print("stopped part of the way:", partly, "of 40")
   }
 
   @Test func clickOutsideTheCircleCloses() {

@@ -22,13 +22,15 @@ Some media tests use FFmpeg from Homebrew.
 ## Where things are
 
 - `app/Sources/MoldWheel` is the wheel: geometry, motion, drawing and input
-- `app/Sources/Mold` is everything that touches the system
+- `app/Sources/Mold` is everything that touches the system: the menu bar, windows, shortcuts, permissions and notifications
 - `engine/` converts files. [engine/CONTRACT.md](engine/CONTRACT.md) describes what the app can rely on
 
 ## Pull requests
 
 - Keep each one to a single change, and add a test when behavior changes.
 - The wheel uses neutral greys. The only color is the green while converting.
+- Call the kinds of file what the wheel calls them: Image, Document, Data, Audio, Video, Archive, Font, 3D and Subtitle.
+- An error message says what went wrong and what to do about it, in one or two short, plain sentences.
 - If you change `engine/rust/Cargo.lock`, run `python3 script/third-party-notices.py` and commit the result.
 
 Contributions are released under the [MIT license](LICENSE).

@@ -25,7 +25,7 @@ enum Images {
     switch target {
     case "txt":
       let text = try recognise(load(s, all: false)[0].image)
-      guard !text.isEmpty else { throw Failure("No readable text was found in \(s.url.lastPathComponent).") }
+      guard !text.isEmpty else { throw Failure("No text was found in \(s.name).") }
       try text.write(to: out, atomically: true, encoding: .utf8)
     case "pdf": try writePDF([s], to: out, job: job)
     case "jxl": try jpegXL(load(s, all: false)[0].image, to: out, s, job)
@@ -53,14 +53,14 @@ enum Images {
     }
     let pixels = job.temp("raw")
     try Data(raw).write(to: pixels)
-    try Rust.run("jxl", pixels, out, [String(w), String(h), String(n)], name: s.url.lastPathComponent, job)
+    try Rust.run("jxl", pixels, out, [String(w), String(h), String(n)], name: s.name, job)
   }
 
   // MARK: Reading
 
   static func load(_ s: Source, all: Bool) throws -> [Frame] {
-    if s.format == "svg" || s.format == "pict" || s.format == "pct" { return [Frame(image: try rasterise(s.url), properties: [:], delay: 0)] }
-    let broken = Failure("\(s.url.lastPathComponent) is damaged or isn't an image Mold can read.")
+    if s.format == "svg" || s.format == "pict" || s.format == "pct" { return [Frame(image: try rasterise(s), properties: [:], delay: 0)] }
+    let broken = Failure("\(s.name) is damaged or isn't an image Mold can read.")
     guard let source = CGImageSourceCreateWithURL(s.url as CFURL, nil) else { throw broken }
     let count = CGImageSourceGetCount(source)
     guard count > 0 else { throw broken }
@@ -106,9 +106,9 @@ enum Images {
     return 0.1
   }
 
-  private static func rasterise(_ url: URL) throws -> CGImage {
-    guard let image = NSImage(contentsOf: url), image.size.width > 0, image.size.height > 0 else {
-      throw Failure("\(url.lastPathComponent) is damaged or isn't an image Mold can read.")
+  private static func rasterise(_ s: Source) throws -> CGImage {
+    guard let image = NSImage(contentsOf: s.url), image.size.width > 0, image.size.height > 0 else {
+      throw Failure("\(s.name) is damaged or isn't an image Mold can read.")
     }
     // Vector art has no pixels, so render it large enough to be useful.
     let long = max(image.size.width, image.size.height)
@@ -173,7 +173,7 @@ enum Images {
     // Some encoders refuse unusual pixel layouts (16-bit, grey, CMYK).
     for i in frames.indices { frames[i].image = try redraw(frames[i].image, onWhite: opaque.contains(target)) }
     try? FileManager.default.removeItem(at: url)
-    guard finalize(frames, type, target, url, quality) else { throw Failure("macOS couldn't write this image as \(target.uppercased()).") }
+    guard finalize(frames, type, target, url, quality) else { throw Failure("macOS couldn't save this image as \(Formats.target(target)!.title). Try another format.") }
   }
 
   private static func finalize(_ frames: [Frame], _ type: CFString, _ target: String, _ url: URL, _ quality: Double) -> Bool {
@@ -197,7 +197,7 @@ enum Images {
   }
 
   static func writePDF(_ sources: [Source], to url: URL, job: Job) throws {
-    guard let pdf = CGContext(url as CFURL, mediaBox: nil, nil) else { throw Failure("Can't create the PDF.") }
+    guard let pdf = CGContext(url as CFURL, mediaBox: nil, nil) else { throw Failure("Mold couldn't create the PDF.") }
     for (n, s) in sources.enumerated() {
       try autoreleasepool {
         try job.check()

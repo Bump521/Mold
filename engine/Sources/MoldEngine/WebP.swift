@@ -7,7 +7,7 @@ import Foundation
 enum WebP {
   static func encode(_ image: CGImage) throws -> Data {
     let w = image.width, h = image.height
-    guard w <= 16384, h <= 16384 else { throw Failure("WebP images can be at most 16384 pixels wide or tall.") }
+    guard w <= 16384, h <= 16384 else { throw Failure("This image is too large for WebP. The limit is 16,384 pixels on each side.") }
     let context = try Images.canvas(w, h)
     context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
     let row = context.bytesPerRow

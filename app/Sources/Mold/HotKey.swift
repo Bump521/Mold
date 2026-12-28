@@ -1,22 +1,6 @@
 import Carbon.HIToolbox
 import Foundation
-
-struct Shortcut {
-  var name: String
-  /// nil means Control-Option-click.
-  var key: Int?
-  var modifiers = 0
-
-  /// Works until Control-Option-click has its permission.
-  static let standIn = Shortcut(name: "⌃⌥ M", key: kVK_ANSI_M, modifiers: controlKey | optionKey)
-
-  static let all = [
-    Shortcut(name: "⌃⌥ Click", key: nil),
-    Shortcut(name: "⌃⌥ M", key: kVK_ANSI_M, modifiers: controlKey | optionKey),
-    Shortcut(name: "⌥ Space", key: kVK_Space, modifiers: optionKey),
-    Shortcut(name: "⌃⌥ Space", key: kVK_Space, modifiers: controlKey | optionKey),
-  ]
-}
+import MoldWheel
 
 /// A system-wide shortcut. Carbon hot keys need no Accessibility permission.
 @MainActor
@@ -31,13 +15,16 @@ final class HotKey {
     reference = nil
   }
 
+  /// False if macOS or another app already uses the shortcut.
   func register(_ shortcut: Shortcut) -> Bool {
     unregister()
-    guard let key = shortcut.key else { return false }
+    guard let key = shortcut.key, !shortcut.isUsedByMacOS else { return false }
     installHandler()
     let id = EventHotKeyID(signature: OSType(0x4D4F_4C44), id: 1)
+    // Without the exclusive option macOS lets any number of apps share a shortcut and never says so.
     return RegisterEventHotKey(
-      UInt32(key), UInt32(shortcut.modifiers), id, GetApplicationEventTarget(), 0, &reference) == noErr
+      UInt32(key), UInt32(shortcut.modifiers), id, GetApplicationEventTarget(),
+      OptionBits(kEventHotKeyExclusive), &reference) == noErr
   }
 
   private func installHandler() {

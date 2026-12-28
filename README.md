@@ -25,9 +25,9 @@ Mold runs entirely on your Mac.
 
 ## What it does
 
-- **One wheel, no windows.** It opens where your cursor is and closes when you're done.
+- **One wheel.** It opens where your cursor is and closes when you're done.
 - **Shows only what works.** Drop in files and Mold lists the formats all of them can become.
-- **Many kinds of file.** Pictures, documents, data, sound, video, archives, fonts, 3D shapes and subtitles.
+- **Many kinds of file.** Images, documents, data, audio, video, archives, fonts, 3D and subtitles.
 - **Leaves your originals alone.** Results are new files, and nothing is ever overwritten.
 - **Private.** Conversions happen on your Mac. Mold has no account and no tracking, and it doesn't use the network.
 - **Made for macOS.** Built with SwiftUI and Apple's Liquid Glass, in light and dark.
@@ -50,8 +50,9 @@ You do this once. Apple describes the same steps in [Safely open apps on your Ma
 
 | macOS asks for | Why | If you say no |
 | --- | --- | --- |
-| **Accessibility** | To catch Control-Option-click in any app, and stop that click from also reaching the app underneath | Open the wheel with Control-Option-M or the ring in the menu bar |
+| **Accessibility** | To catch Control-Option-click in any app, and stop that click from also reaching the app underneath | Open the wheel with Control-Command-M or the ring in the menu bar |
 | **Control of Finder** | To read which files are selected, so the wheel opens with them | Drop, paste or choose files instead |
+| **Notifications** | To tell you when files are converted while the wheel is closed | The ring in the menu bar still shows the progress |
 
 To allow the click, turn on Mold in **System Settings > Privacy & Security > Accessibility**.
 
@@ -59,22 +60,28 @@ To allow the click, turn on Mold in **System Settings > Privacy & Security > Acc
 
 | To | Do this |
 | --- | --- |
-| Open it | Control-Option-click anywhere, or click the ring in the menu bar |
-| Add files | Select them in Finder before you open the wheel, drop them on it, or press Command-V |
-| Pick | Click a slice, press 1 to 8, or use the arrow keys and Return |
-| Go back or close | Click the hole or press Escape |
+| Open it | Control-Option-click anywhere, or click the ring in the menu bar and choose **Open Wheel** |
+| Add files | Select them in Finder before you open the wheel, drop them on it, or press Command-V to paste or Command-O to choose |
+| Pick | Click a slice, press 1 to 8, or move with the arrow keys or Tab and press Return |
+| Go back | Click the arrow in the hole or press Escape |
+| Stop converting | Click the X in the hole, or press Escape or Command-Period |
+| Close | Click outside the wheel or press Command-W |
 
 In Finder you can also right-click a file and choose **Services > Convert with Mold**.
 
-Results go to Downloads. Change that with **Save to**. **Settings** has other shortcuts and can open Mold when you log in.
+When your files are ready, **Show in Finder** and **Copy** give you the results, and **Convert Again** makes another format from the same files. If a file couldn't be converted, **Errors** lists it with the reason.
+
+You can close the wheel while Mold works. The ring in the menu bar fills up, and a notification tells you when it's done. If you quit too early, Mold asks first.
+
+Results go to Downloads. Pick another folder with **Save To…**. In **Settings…** (Command-Comma) you can choose another shortcut and open Mold at login, when only the ring appears.
 
 <div align="center">
 <table>
 <tr>
-<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png"><img src="docs/images/home-light.png" width="200" alt="The home wheel: Choose, Paste, Quality, Settings, Save to, Last file"></picture></td>
-<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/formats-dark.png"><img src="docs/images/formats-light.png" width="200" alt="Picture formats: JPEG, PNG, WebP, AVIF, TIFF, GIF, BMP, More"></picture></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png"><img src="docs/images/home-light.png" width="200" alt="The home wheel: Choose…, Paste, Quality, Settings…, Save To…, Last File"></picture></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/formats-dark.png"><img src="docs/images/formats-light.png" width="200" alt="Formats for a photo: JPEG, PNG, WebP, AVIF, TIFF, Document, Archive, More"></picture></td>
 <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/converting-dark.png"><img src="docs/images/converting-light.png" width="200" alt="Green glass fills the wheel while a file converts"></picture></td>
-<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/done-dark.png"><img src="docs/images/done-light.png" width="200" alt="The finished wheel: Show, Copy, Another, New"></picture></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/done-dark.png"><img src="docs/images/done-light.png" width="200" alt="The finished wheel: Show in Finder, Copy, Convert Again, New Files"></picture></td>
 </tr>
 <tr align="center"><td>Open</td><td>Pick</td><td>Convert</td><td>Done</td></tr>
 </table>
@@ -84,19 +91,19 @@ Results go to Downloads. Change that with **Save to**. **Settings** has other sh
 
 | Kind | Opens | Saves |
 | --- | --- | --- |
-| Pictures | JPEG, PNG, HEIC, WebP, AVIF, TIFF, GIF, BMP, JPEG 2000, JPEG XL, ICO, ICNS, PSD, TGA, EXR, SVG, camera RAW | The same except SVG and RAW, plus PDF and text (OCR) |
-| Documents | PDF, Word, OpenDocument, RTF, HTML, Markdown, EPUB, text, web archive, PowerPoint (text only) | PDF, Word, OpenDocument, RTF, HTML, Markdown, EPUB, text |
+| Image | JPEG, PNG, HEIC, WebP, AVIF, TIFF, GIF, BMP, JPEG 2000, JPEG XL, ICO, ICNS, PSD, TGA, EXR, SVG, camera RAW | The same except SVG and RAW, plus PDF and text (OCR) |
+| Document | PDF, Word, OpenDocument, RTF, HTML, Markdown, EPUB, text, web archive, PowerPoint (text only) | PDF, Word, OpenDocument, RTF, HTML, Markdown, EPUB, text |
 | Data | JSON, CSV, TSV, XLSX, XLS, XLSB, ODS, YAML, TOML, XML, plist, JSON Lines, SQLite, MessagePack, CBOR | The same except XLS, XLSB, ODS and SQLite, plus HTML, Markdown and PDF tables |
-| Sound | MP3, M4A, WAV, FLAC, AIFF, CAF, OGG | MP3, M4A, Apple Lossless, WAV, FLAC, AIFF, CAF |
-| Video | MP4, MOV, M4V | MP4, HEVC, MOV, M4V, GIF, sound only |
-| Archives | ZIP, 7z, TAR, RAR, ISO, CAB, CPIO, XAR, LHA, CBZ, CBR | ZIP, 7z, TAR, CBZ, ISO, CPIO |
-| Fonts | TTF, OTF, WOFF, WOFF2 | The same |
-| 3D shapes | USD, OBJ, STL, PLY, Alembic, GLB, glTF | USD, OBJ, STL, PLY, Alembic |
-| Subtitles | SRT, WebVTT, ASS, SBV | SRT, WebVTT, text |
+| Audio | MP3, M4A, WAV, FLAC, AIFF, CAF, OGG | MP3, M4A, Apple Lossless, WAV, FLAC, AIFF, CAF |
+| Video | MP4, MOV, M4V | MP4, HEVC, MOV, M4V, GIF, audio only |
+| Archive | ZIP, 7z, TAR, RAR, ISO, CAB, CPIO, XAR, LHA, CBZ, CBR | ZIP, 7z, TAR, CBZ, ISO, CPIO |
+| Font | TTF, OTF, WOFF, WOFF2 | The same |
+| 3D | USD, OBJ, STL, PLY, Alembic, GLB, glTF | USD, OBJ, STL, PLY, Alembic |
+| Subtitle | SRT, WebVTT, ASS, SBV | SRT, WebVTT, text |
 
 Document conversions keep text, headings, lists, links and tables, but not the exact layout. Pages, Numbers, Keynote and copy-protected files aren't supported. The [engine notes](engine/README.md) list the other limits.
 
-### More video and sound formats
+### More video and audio formats
 
 MKV, WebM, AVI, OGG, Opus, ProRes, WMV and more need [FFmpeg](https://ffmpeg.org), a free tool that isn't included in Mold. With [Homebrew](https://brew.sh) installed, run this in Terminal, then quit and reopen Mold:
 

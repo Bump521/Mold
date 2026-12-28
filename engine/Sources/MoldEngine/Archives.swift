@@ -6,12 +6,12 @@ enum Archives {
   static func convert(_ inputs: [Source], to target: String, job: Job) throws -> [Output] {
     let first = inputs[0]
     if first.format == "tar.zst" {
-      let result = try convert([Source(unpackZstd(first, job, "tar"))], to: target, job: job)
+      let result = try convert([Source(unpackZstd(first, job, "tar"), madeFrom: first)], to: target, job: job)
       return result.map { Output(file: $0.file, stem: first.stem, ext: $0.ext) }
     }
     if target == "tar.zst" {
       let tar = try convert(inputs, to: "tar", job: job)[0], out = job.temp("zst")
-      try Rust.run("zst", tar.file, out, name: first.url.lastPathComponent, job)
+      try Rust.run("zst", tar.file, out, name: first.name, job)
       return [Output(file: out, stem: tar.stem, ext: "tar.zst")]
     }
     if target == "folder" {
@@ -61,7 +61,7 @@ enum Archives {
 
   private static func unpackZstd(_ s: Source, _ job: Job, _ ext: String) throws -> URL {
     let out = job.temp(ext)
-    try Rust.run("unzst", s.url, out, name: s.url.lastPathComponent, job)
+    try Rust.run("unzst", s.url, out, name: s.name, job)
     return out
   }
 
@@ -82,9 +82,9 @@ enum Archives {
   private static func run(_ arguments: [String], _ s: Source, _ job: Job) throws {
     do { try job.run(tar, arguments) } catch let error as Job.ToolError {
       let text = error.text.lowercased()
-      if text.contains("passphrase") || text.contains("encrypt") { throw Failure("\(s.url.lastPathComponent) is password protected.") }
-      if text.contains("no space") { throw Failure("There isn't enough free space.") }
-      throw Failure(s.isArchive ? "\(s.url.lastPathComponent) is damaged or can't be read." : "The archive couldn't be created.")
+      if text.contains("passphrase") || text.contains("encrypt") { throw Failure("\(s.name) is locked with a password. Extract it first, then convert the files inside.") }
+      if text.contains("no space") { throw Failure.noSpace }
+      throw Failure(s.isArchive ? "\(s.name) is damaged or isn't an archive Mold can read." : "The archive couldn't be created. Check that all the files can be opened.")
     }
   }
 
@@ -107,7 +107,7 @@ enum Archives {
       .filter { !$0.lastPathComponent.hasPrefix(".") && !$0.path.contains("/__MACOSX/") }
       .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     let pages = files.map(Source.init).filter { $0.group == .image }
-    guard !pages.isEmpty else { throw Failure("\(s.url.lastPathComponent) has no pictures in it.") }
+    guard !pages.isEmpty else { throw Failure("\(s.name) has no images in it.") }
     let out = job.temp("pdf")
     try Images.writePDF(pages, to: out, job: job)
     return [Output(file: out, stem: s.stem, ext: "pdf")]

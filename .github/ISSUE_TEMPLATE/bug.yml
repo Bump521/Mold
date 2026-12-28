@@ -6,7 +6,7 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: What you did, what you expected, and what Mold did instead. Include any message under the wheel.
+      description: What you did, what you expected, and what Mold did instead. Include any message under the wheel. If files failed, click Errors, then Copy, and paste the list here.
     validations:
       required: true
   - type: input

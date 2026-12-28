@@ -5,7 +5,7 @@ import CoreText
 /// Every label on a page gets the same size: the largest at which they all fit.
 @MainActor
 struct LabelFit: Equatable {
-  static let sizes: [CGFloat] = [14, 13, 12, 11, 10, 9]
+  static let sizes: [CGFloat] = [14, 13, 12, 11, 10]
   /// The least space between the text and any edge of its slice.
   static let margin: CGFloat = 6
   /// Between the bottom of what is visible of an icon and the top of the letters.
@@ -19,13 +19,18 @@ struct LabelFit: Equatable {
   private static var known: [[String]: LabelFit] = [:]
 
   static func page(_ slices: [Slice]) -> LabelFit {
-    let key = slices.map { ($0.symbol == nil ? "-" : "+") + $0.title }
+    let key = slices.map { "\($0.isOn ? "✓" : $0.symbol == nil ? "-" : "+")\($0.title)\n\($0.detail ?? "")" }
     if let fit = known[key] { return fit }
+    // Any option on this page can be chosen next, so each leaves room for the checkmark.
+    let isChoice = slices.contains(where: \.isOn)
     var size = sizes.last!, texts = slices.map(\.title)
     for candidate in sizes {
       let fitting = slices.enumerated().map { index, slice in
         breaks(slice.title).first {
-          fits($0, size: candidate, symbol: slice.symbol, index: index, count: slices.count)
+          // The second line is cut to fit, so it never makes the titles smaller.
+          fits(
+            $0, size: candidate, symbol: isChoice ? LabelLayout.checkmark : slice.symbol, detail: slice.detail.map { _ in "…" },
+            index: index, count: slices.count)
         }
       }
       if !fitting.contains(nil) {
@@ -34,10 +39,26 @@ struct LabelFit: Equatable {
         break
       }
     }
-    let fit = LabelFit(
-      size: size, texts: texts, layouts: zip(texts, slices).map { LabelLayout($0, size: size, symbol: $1.symbol) })
+    let layouts = slices.indices.map { index in
+      let slice = slices[index], symbol = slice.isOn ? LabelLayout.checkmark : slice.symbol
+      let detail = slice.detail.map { cut($0, under: texts[index], size: size, symbol: symbol, index: index, count: slices.count) }
+      return LabelLayout(texts[index], size: size, symbol: symbol, detail: detail)
+    }
+    let fit = LabelFit(size: size, texts: texts, layouts: layouts)
     known[key] = fit
     return fit
+  }
+
+  /// As much of a second line as its slice has room for, ending in "…" if some is missing.
+  static func cut(_ detail: String, under text: String, size: CGFloat, symbol: String?, index: Int, count: Int) -> String {
+    func fits(_ detail: String) -> Bool { Self.fits(text, size: size, symbol: symbol, detail: detail, index: index, count: count) }
+    if fits(detail) { return detail }
+    // No slice holds more than this many letters.
+    for length in stride(from: min(detail.count - 1, 40), to: 0, by: -1) {
+      let short = detail.prefix(length).trimmingCharacters(in: .whitespaces) + "…"
+      if fits(short) { return short }
+    }
+    return "…"
   }
 
   /// The title on one line, then every way to split it in two, most even first.
@@ -56,10 +77,10 @@ struct LabelFit: Equatable {
     return [title] + splits.map { $0.0 + "\n" + $0.1 }
   }
 
-  static func fits(_ text: String, size: CGFloat, symbol: String? = nil, index: Int, count: Int) -> Bool {
+  static func fits(_ text: String, size: CGFloat, symbol: String? = nil, detail: String? = nil, index: Int, count: Int) -> Bool {
     let geometry = WheelGeometry(count: count)
     let center = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
-    return LabelLayout(text, size: size, symbol: symbol).boxes.allSatisfy {
+    return LabelLayout(text, size: size, symbol: symbol, detail: detail).boxes.allSatisfy {
       geometry.contains($0.offsetBy(dx: center.x, dy: center.y), in: index, margin: margin)
     }
   }
@@ -72,60 +93,82 @@ struct LabelFit: Equatable {
 struct LabelLayout: Equatable {
   struct Line: Equatable {
     let text: String
+    let size: CGFloat
     let x: CGFloat
     let baseline: CGFloat
+    /// The smaller, quieter line.
+    var isDetail = false
   }
   struct Icon: Equatable {
     let image: NSImage
     let center: CGPoint
   }
 
-  let size: CGFloat
+  /// Marks the chosen option. It takes the place of an icon.
+  static let checkmark = "checkmark"
+
   private(set) var icon: Icon?
   private(set) var lines: [Line] = []
   /// Everything visible, for checking that it fits.
   private(set) var boxes: [CGRect] = []
 
-  init(_ text: String, size: CGFloat, symbol: String?) {
-    self.size = size
-    let font = Self.font(size)
+  init(_ text: String, size: CGFloat, symbol: String?, detail: String? = nil) {
+    let font = Self.font(size, .semibold)
     let titles = text.components(separatedBy: "\n")
     let lineHeight = (size * 1.2).rounded(.up)
-    let drawn = symbol.flatMap(Self.symbol)
+    let drawn = symbol.flatMap { InkedSymbol.named($0, size: $0 == Self.checkmark ? 15 : 19) }
     let iconHeight = drawn.map { $0.ink.height + LabelFit.symbolGap } ?? 0
-    let top = -(iconHeight + font.capHeight + lineHeight * CGFloat(titles.count - 1)) / 2
+    let detailSize = max(size - 3, LabelFit.sizes.last!)
+    let detailHeight = detail == nil ? 0 : (detailSize * 1.2).rounded(.up) + 1
+    let top = -(iconHeight + font.capHeight + lineHeight * CGFloat(titles.count - 1) + detailHeight) / 2
 
     if let drawn {
-      let (image, ink) = drawn
       // The ink is centred; the frame goes wherever that puts it.
-      icon = Icon(
-        image: image,
-        center: CGPoint(x: image.size.width / 2 - ink.midX, y: top + image.size.height / 2 - ink.minY))
-      boxes.append(CGRect(x: -ink.width / 2, y: top, width: ink.width, height: ink.height))
+      icon = Icon(image: drawn.image, center: CGPoint(x: drawn.offset.x, y: top + drawn.ink.height / 2 + drawn.offset.y))
+      boxes.append(CGRect(x: -drawn.ink.width / 2, y: top, width: drawn.ink.width, height: drawn.ink.height))
     }
-    for (index, title) in titles.enumerated() {
-      let line = CTLineCreateWithAttributedString(NSAttributedString(string: title, attributes: [.font: font]))
-      let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
-      let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
-      let baseline = top + iconHeight + font.capHeight + lineHeight * CGFloat(index)
-      lines.append(Line(text: title, x: advance / 2 - ink.midX, baseline: baseline))
-      boxes.append(
-        CGRect(x: -ink.width / 2, y: baseline - font.capHeight, width: ink.width, height: font.capHeight - font.descender / 2))
+    var baseline = top + iconHeight + font.capHeight
+    for title in titles {
+      add(title, font, size, baseline)
+      baseline += lineHeight
+    }
+    if let detail {
+      add(detail, Self.font(detailSize, .medium), detailSize, baseline - lineHeight + detailHeight, isDetail: true)
     }
   }
 
-  /// The same face as `.system(size:weight:.semibold, design: .rounded)`.
-  private static func font(_ size: CGFloat) -> NSFont {
-    let font = NSFont.systemFont(ofSize: size, weight: .semibold)
+  private mutating func add(_ text: String, _ font: NSFont, _ size: CGFloat, _ baseline: CGFloat, isDetail: Bool = false) {
+    let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+    let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+    let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
+    lines.append(Line(text: text, size: size, x: advance / 2 - ink.midX, baseline: baseline, isDetail: isDetail))
+    boxes.append(
+      CGRect(x: -ink.width / 2, y: baseline - font.capHeight, width: ink.width, height: font.capHeight - font.descender / 2))
+  }
+
+  /// The same face as `.system(size:weight:design: .rounded)`.
+  private static func font(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+    let font = NSFont.systemFont(ofSize: size, weight: weight)
     return font.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? font
   }
+}
 
-  private static var symbols: [String: (image: NSImage, ink: CGRect)] = [:]
+/// A symbol, and the part of its frame that is really drawn (y down).
+@MainActor
+struct InkedSymbol {
+  let image: NSImage
+  let ink: CGRect
 
-  /// The icon, and the part of its frame that is really drawn (y down).
-  private static func symbol(_ name: String) -> (image: NSImage, ink: CGRect)? {
-    if let known = symbols[name] { return known }
-    let configuration = NSImage.SymbolConfiguration(pointSize: 19, weight: .semibold)
+  /// Where the middle of the frame goes to put the middle of the ink on a point.
+  var offset: CGPoint { CGPoint(x: image.size.width / 2 - ink.midX, y: image.size.height / 2 - ink.midY) }
+
+  private struct Key: Hashable { let name: String, size: CGFloat }
+  private static var known: [Key: InkedSymbol] = [:]
+
+  static func named(_ name: String, size: CGFloat) -> InkedSymbol? {
+    let key = Key(name: name, size: size)
+    if let symbol = known[key] { return symbol }
+    let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: .semibold)
     guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
     else { return nil }
     image.isTemplate = true
@@ -156,7 +199,8 @@ struct LabelLayout: Equatable {
           width: CGFloat(right - left + 1) / scale, height: CGFloat(bottom - top + 1) / scale)
       }
     }
-    symbols[name] = (image, ink)
-    return (image, ink)
+    let symbol = InkedSymbol(image: image, ink: ink)
+    known[key] = symbol
+    return symbol
   }
 }

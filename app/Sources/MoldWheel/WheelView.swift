@@ -4,16 +4,30 @@ import SwiftUI
 struct Tone {
   /// The slice being pointed at, and the piece that circles while files are read.
   let strong: Color
+  /// The same slice while the mouse button is held down on it.
+  let pressed: Color
   /// Text on `strong`.
   let onStrong: Color
   /// Options that are switched on, and the wheel while files are dragged over it.
   let quiet: Color
+  /// Makes small glass as dark as the slices, or white text over a white desktop is hard to read.
+  let caption: Color?
+  /// The symbol in the hole, and the thin edge that keeps it readable on any desktop.
+  let hole: Color
+  let holeEdge: Color
+  /// The edge of a slice, only with Increase Contrast.
+  let edge: Color?
 
-  init(_ scheme: ColorScheme) {
-    let isDark = scheme == .dark
-    strong = Color(white: isDark ? 0.85 : 0.2).opacity(0.8)
+  init(_ scheme: ColorScheme, _ contrast: ColorSchemeContrast = .standard) {
+    let isDark = scheme == .dark, isIncreased = contrast == .increased
+    strong = Color(white: isDark ? (isIncreased ? 1 : 0.85) : (isIncreased ? 0 : 0.2)).opacity(isIncreased ? 0.95 : 0.8)
+    pressed = Color(white: isDark ? 0.66 : (isIncreased ? 0.3 : 0.05)).opacity(isIncreased ? 0.95 : 0.85)
     onStrong = isDark ? .black : .white
-    quiet = isDark ? .white.opacity(0.15) : .black.opacity(0.12)
+    quiet = isDark ? .white.opacity(isIncreased ? 0.3 : 0.13) : .black.opacity(isIncreased ? 0.25 : 0.12)
+    caption = isDark ? Color(white: isIncreased ? 0 : 0.2).opacity(isIncreased ? 0.6 : 0.4) : nil
+    hole = Color(white: isDark ? (isIncreased ? 1 : 0.72) : (isIncreased ? 0 : 0.28))
+    holeEdge = Color(white: isDark ? 0 : 1).opacity(isIncreased ? 1 : 0.5)
+    edge = isIncreased ? Color(white: isDark ? 1 : 0).opacity(0.7) : nil
   }
 }
 
@@ -37,6 +51,7 @@ public struct WheelView: View {
   /// Does the one-time measuring and drawing ahead of time, so the first opening starts at once.
   public static func prepare(for model: WheelModel) {
     _ = LabelFit.page(model.slices)
+    HoleSymbol.prepare()
   }
 
   /// A fixed moment of the opening, for previews.
@@ -52,7 +67,7 @@ public struct WheelView: View {
       } else {
         GlassRing(
           opening: opening, turning: turning, returnedTo: model.returnedTo, slices: isConverting ? model.filling : model.slices,
-          highlighted: model.highlighted, isDropTarget: model.isDropTarget, isBlank: isConverting
+          highlighted: model.highlighted, pressed: model.pressed, isDropTarget: model.isDropTarget, isBlank: isConverting
         )
       }
       ZStack {
@@ -66,7 +81,10 @@ public struct WheelView: View {
       .frame(width: Self.ring, height: Self.ring)
       .modifier(WheelScale(opening: opening))
       .animation(.easeOut(duration: WheelMotion.turnDuration), value: isConverting)
-      if let text = model.caption, opening >= 1 { caption(text) }
+      HoleSymbol(hole: model.hole).modifier(WheelScale(opening: opening))
+      if let text = model.caption, opening >= 1 {
+        Caption(text: text, isSentence: isMessage, isAbove: model.isCaptionAbove).transition(.opacity)
+      }
     }
     .frame(width: Self.side, height: Self.side)
     .modifier(WheelAccessibility(model: model))
@@ -93,17 +111,91 @@ public struct WheelView: View {
 
   private var isConverting: Bool { model.page == .converting }
 
-  private func caption(_ text: String) -> some View {
+  /// Whether the text is a message to read, not a file's name.
+  private var isMessage: Bool { model.note != nil || (model.page == .done && model.outputs.isEmpty) }
+}
+
+/// The text under or above the wheel. It grows away from the wheel.
+struct Caption: View {
+  var text: String
+  var isSentence: Bool
+  var isAbove: Bool
+
+  /// From the wheel's centre to the near side of the text.
+  static let near = WheelGeometry.outerRadius + 12
+  /// What is left for it in the window.
+  static let room = WheelView.captionReach - near
+
+  var body: some View {
+    CaptionPill(text: text, isSentence: isSentence)
+      .frame(width: WheelGeometry.outerRadius * 2, height: Self.room, alignment: isAbove ? .bottom : .top)
+      .offset(y: (Self.near + Self.room / 2) * (isAbove ? -1 : 1))
+  }
+}
+
+struct CaptionPill: View {
+  var text: String
+  /// Sentences wrap, up to three lines. Names stay on one line and lose their middle, so the ending still shows.
+  var isSentence: Bool
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  var body: some View {
+    // One line makes a capsule 32 points tall; more lines keep the same corners.
+    let shape = RoundedRectangle(cornerRadius: 16), tone = Tone(scheme, contrast)
     Text(text)
       .font(.system(size: 13, weight: .medium, design: .rounded))
-      .lineLimit(1)
-      .truncationMode(.middle)
+      .multilineTextAlignment(.center)
+      .lineLimit(isSentence ? 3 : 1)
+      .truncationMode(isSentence ? .tail : .middle)
       .padding(.horizontal, 14)
-      .frame(height: 32)
-      .glassEffect(.regular, in: .capsule)
-      .frame(maxWidth: WheelGeometry.outerRadius * 2)
-      .offset(y: WheelGeometry.outerRadius + 28)
-      .transition(.opacity)
+      .padding(.vertical, 8)
+      .overlay { if let edge = tone.edge { shape.strokeBorder(edge) } }
+      .glassEffect(.regular.tint(tone.caption), in: shape)
+  }
+}
+
+/// What a click in the hole does: a faint arrow back or a cross, straight on the desktop.
+struct HoleSymbol: View {
+  var hole: WheelModel.Hole
+  @State private var isHovered = false
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  private static let size: CGFloat = 17
+
+  /// Measures the symbols before they are needed.
+  static func prepare() {
+    for name in [WheelModel.Hole.back, .close].compactMap(name(for:)) { _ = InkedSymbol.named(name, size: size) }
+  }
+
+  var body: some View {
+    let tone = Tone(scheme, contrast)
+    ZStack {
+      if let name = Self.name(for: hole), let symbol = InkedSymbol.named(name, size: Self.size) {
+        Image(nsImage: symbol.image)
+          .renderingMode(.template)
+          .offset(x: symbol.offset.x, y: symbol.offset.y)
+          .id(name)
+          .transition(.opacity)
+      }
+    }
+    .foregroundStyle(tone.hole)
+    .shadow(color: tone.holeEdge, radius: 0.5)
+    .shadow(color: scheme == .dark ? .black : .white, radius: 1)
+    .opacity(isHovered || contrast == .increased ? 1 : 0.85)
+    .frame(width: WheelGeometry.innerRadius * 2, height: WheelGeometry.innerRadius * 2)
+    .contentShape(.circle)
+    .onHover { isHovered = $0 }
+    .animation(.easeOut(duration: WheelMotion.turnDuration), value: hole)
+  }
+
+  static func name(for hole: WheelModel.Hole) -> String? {
+    switch hole {
+    case .empty: nil
+    case .back: "chevron.backward"
+    case .stop, .close: "xmark"
+    }
   }
 }
 
@@ -127,6 +219,7 @@ struct GlassRing: View, @preconcurrency Animatable {
   var returnedTo: Int?
   var slices: [Slice]
   var highlighted: Int?
+  var pressed: Int?
   var isDropTarget: Bool
   /// Slices without their labels.
   var isBlank = false
@@ -153,7 +246,7 @@ struct GlassRing: View, @preconcurrency Animatable {
             if let part = returning[index] {
               GlassSlice(
                 slice: slice, label: labels.layouts[index],
-                isHot: highlighted == index && slice.isEnabled && index != home, isDropTarget: isDropTarget, isBlank: isBlank,
+                isHot: highlighted == index && slice.isEnabled && index != home, isPressed: pressed == index, isDropTarget: isDropTarget, isBlank: isBlank,
                 start: part.start, sweep: part.sweep,
                 center: WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius), scale: scale,
                 shown: index == home ? WheelMotion.clamp((turning - 0.6) / 0.4) : WheelMotion.clamp((part.sweep / geometry.width - 0.45) / 0.55)
@@ -163,7 +256,7 @@ struct GlassRing: View, @preconcurrency Animatable {
           } else if opening > 0.001, passed > 0.02 {
             GlassSlice(
               slice: slice, label: labels.layouts[index],
-              isHot: highlighted == index && slice.isEnabled, isDropTarget: isDropTarget, isBlank: isBlank,
+              isHot: highlighted == index && slice.isEnabled, isPressed: pressed == index, isDropTarget: isDropTarget, isBlank: isBlank,
               start: geometry.start + Double(index) * geometry.width, sweep: min(passed, geometry.width),
               center: WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius), scale: scale,
               shown: WheelMotion.clamp((passed / geometry.width - 0.45) / 0.55)
@@ -187,6 +280,7 @@ struct GlassSlice: View, @preconcurrency Equatable {
   var slice: Slice
   var label: LabelLayout
   var isHot: Bool
+  var isPressed: Bool
   var isDropTarget: Bool
   var isBlank: Bool
   var start: Double
@@ -196,9 +290,10 @@ struct GlassSlice: View, @preconcurrency Equatable {
   var scale: Double
   var shown: Double
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.colorSchemeContrast) private var contrast
 
   static func == (a: Self, b: Self) -> Bool {
-    a.slice == b.slice && a.label == b.label && a.isHot == b.isHot && a.isDropTarget == b.isDropTarget && a.isBlank == b.isBlank && a.start == b.start
+    a.slice == b.slice && a.label == b.label && a.isHot == b.isHot && a.isPressed == b.isPressed && a.isDropTarget == b.isDropTarget && a.isBlank == b.isBlank && a.start == b.start
       && a.sweep == b.sweep && a.center == b.center && a.scale == b.scale && a.shown == b.shown
   }
 
@@ -209,12 +304,15 @@ struct GlassSlice: View, @preconcurrency Equatable {
       .scaleEffect(scale)
       .offset(x: center.x * scale, y: center.y * scale)
       .frame(width: WheelView.ring, height: WheelView.ring)
+      .overlay { if let edge = tone.edge { Piece(start: start, sweep: sweep, scale: scale).stroke(isHot ? tone.onStrong : edge) } }
       .glassEffect(.regular.tint(tint), in: Piece(start: start, sweep: sweep, scale: scale))
   }
 
+  private var tone: Tone { Tone(scheme, contrast) }
+
   private var tint: Color? {
-    if isHot { return Tone(scheme).strong }
-    return isDropTarget || (slice.isOn && !isBlank) ? Tone(scheme).quiet : nil
+    if isHot { return isPressed ? tone.pressed : tone.strong }
+    return isDropTarget || (slice.isOn && !isBlank) ? tone.quiet : nil
   }
 }
 
@@ -237,7 +335,8 @@ struct SliceLabel: View {
       }
       ForEach(label.lines, id: \.baseline) { line in
         Text(line.text)
-          .font(.system(size: label.size, weight: .semibold, design: .rounded))
+          .font(.system(size: line.size, weight: line.isDetail ? .medium : .semibold, design: .rounded))
+          .opacity(line.isDetail ? (isHot ? 0.95 : 0.8) : 1)
           .fixedSize()
           // Puts the middle of the baseline exactly on the offset.
           .frame(width: 0, height: 0, alignment: .centerFirstTextBaseline)

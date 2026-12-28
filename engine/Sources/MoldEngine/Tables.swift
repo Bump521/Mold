@@ -93,8 +93,8 @@ enum Tables {
     case "msgpack", "cbor":
       let json = job.temp("json")
       try JSON.write(value, pretty: false).write(to: json, atomically: true, encoding: .utf8)
-      try Rust.run(target, json, out, name: s.url.lastPathComponent, job)
-    default: throw Failure("Mold can't write \(target).")
+      try Rust.run(target, json, out, name: s.name, job)
+    default: throw Failure("Mold can't save data as “\(target)”.")
     }
     return [Output(file: out, stem: s.stem, ext: target)]
   }
@@ -103,7 +103,7 @@ enum Tables {
     do {
       switch s.format {
       case "json": return try JSON.parse(TextFile.read(s.url))
-      case "ndjson": return .array(try TextFile.read(s.url).split(separator: "\n").filter { !$0.allSatisfy(\.isWhitespace) }.map { try JSON.parse(String($0)) })
+      case "ndjson": return .array(try TextFile.read(s.url).split(separator: "\n", omittingEmptySubsequences: false).enumerated().filter { !$1.allSatisfy(\.isWhitespace) }.map { try JSON.parse(String($1), line: $0 + 1) })
       case "yaml":
         do { return try YAML.parse(TextFile.read(s.url)) } catch {
           // Anchors, tags and multiple documents need the full parser.
@@ -114,11 +114,11 @@ enum Tables {
       case "toml": return try TOML.parse(TextFile.read(s.url))
       case "xml": return try XMLData.parse(Data(contentsOf: s.url))
       case "plist": return try Plist.parse(Data(contentsOf: s.url))
-      default: throw Failure("this kind of data isn't supported")
+      default: throw Failure("Mold doesn't support this kind of data.")
       }
     } catch let error as Failure {
-      if error.message.hasPrefix(s.url.lastPathComponent) { throw error }
-      throw Failure("\(s.url.lastPathComponent): \(error.message).")
+      if error.message.hasPrefix(s.name) { throw error }
+      throw Failure("\(s.name) couldn't be read. \(error.message)")
     }
   }
 
@@ -127,10 +127,10 @@ enum Tables {
     case "csv", "tsv":
       let text = try TextFile.read(s.url)
       return [sheet(CSV.parse(text, separator: s.format == "tsv" ? "\t" : CSV.separator(of: text)).map { $0.map(Value.guess) }, s.stem)]
-    case "xlsx": return try XLSX.read(Documents.unzip(s, job), name: s.url.lastPathComponent).map { sheet($0.1, $0.0) }
+    case "xlsx": return try XLSX.read(Documents.unzip(s, job), name: s.name).map { sheet($0.1, $0.0) }
     case "sqlite": return try sqlite(s)
     case "xls", "xlsb", "ods":
-      guard case .array(let list) = try Rust.json("sheets", s, job), !list.isEmpty else { throw Failure("\(s.url.lastPathComponent) is empty.") }
+      guard case .array(let list) = try Rust.json("sheets", s, job), !list.isEmpty else { throw Failure("\(s.name) is empty.") }
       return list.compactMap { item in
         guard case .object(let o) = item, case .array(let rows)? = o.last?.1 else { return nil }
         return sheet(rows.map { if case .array(let r) = $0 { return r } else { return [] } }, o[0].1.text)
@@ -188,7 +188,7 @@ enum Tables {
 
   private static func sqlite(_ s: Source) throws -> [Sheet] {
     var db: OpaquePointer?
-    let damaged = Failure("\(s.url.lastPathComponent) is damaged or isn't an SQLite database.")
+    let damaged = Failure("\(s.name) is damaged or isn't an SQLite database.")
     // immutable: never create journal files next to the original.
     var path = s.url.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? s.url.path
     path = path.replacingOccurrences(of: "?", with: "%3f").replacingOccurrences(of: "#", with: "%23")
@@ -220,7 +220,7 @@ enum Tables {
       return sheet
     }
     let names = try query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").rows.map { $0[0].text }
-    guard !names.isEmpty else { throw Failure("\(s.url.lastPathComponent) has no tables.") }
+    guard !names.isEmpty else { throw Failure("\(s.name) has no tables in it.") }
     return try names.map { name in
       var sheet = try query("SELECT * FROM \"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\"")
       sheet.name = name
@@ -266,10 +266,11 @@ enum CSV {
 }
 
 enum JSON {
-  static func parse(_ text: String) throws -> Value {
+  /// `line` is where the text starts in its file.
+  static func parse(_ text: String, line: Int = 1) throws -> Value {
     let u = Array(text.utf8)
     var i = 0
-    func fail(_ why: String) -> Failure { Failure("invalid JSON on line \(u.prefix(i).filter { $0 == 10 }.count + 1) (\(why))") }
+    func fail(_ why: String) -> Failure { Failure("Check line \(u.prefix(i).filter { $0 == 10 }.count + line): \(why).") }
     func space() { while i < u.count, u[i] == 32 || u[i] == 10 || u[i] == 13 || u[i] == 9 { i += 1 } }
     func string() throws -> String {
       i += 1
@@ -286,7 +287,7 @@ enum JSON {
           case 102: out.append(12)
           case 117:
             func hex() throws -> UInt32 {
-              guard i + 4 < u.count, let v = UInt32(String(decoding: u[(i + 1)...(i + 4)], as: UTF8.self), radix: 16) else { throw fail("bad \\u escape") }
+              guard i + 4 < u.count, let v = UInt32(String(decoding: u[(i + 1)...(i + 4)], as: UTF8.self), radix: 16) else { throw fail("the code after “\\u” is wrong") }
               i += 4
               return v
             }
@@ -298,19 +299,19 @@ enum JSON {
             }
             out.append(contentsOf: String(Character(UnicodeScalar(code) ?? "\u{FFFD}")).utf8)
           case 34, 92, 47: out.append(u[i])
-          default: throw fail("bad escape")
+          default: throw fail("the character after a backslash is wrong")
           }
         } else { out.append(u[i]) }
         i += 1
       }
-      guard i < u.count else { throw fail("unfinished text") }
+      guard i < u.count else { throw fail("a quotation mark is missing") }
       i += 1
       return String(decoding: out, as: UTF8.self)
     }
     func value(_ depth: Int) throws -> Value {
-      guard depth < 512 else { throw fail("nested too deeply") }
+      guard depth < 512 else { throw fail("there are too many levels") }
       space()
-      guard i < u.count else { throw fail("unexpected end") }
+      guard i < u.count else { throw fail("the file ends too early") }
       switch u[i] {
       case 34: return .string(try string())
       case 123:
@@ -320,17 +321,17 @@ enum JSON {
         if i < u.count, u[i] == 125 { i += 1; return .object([]) }
         while true {
           space()
-          guard i < u.count, u[i] == 34 else { throw fail("expected a key") }
+          guard i < u.count, u[i] == 34 else { throw fail("a name in quotation marks is missing") }
           let key = try string()
           space()
-          guard i < u.count, u[i] == 58 else { throw fail("expected “:”") }
+          guard i < u.count, u[i] == 58 else { throw fail("a colon is missing") }
           i += 1
           pairs.append((key, try value(depth + 1)))
           space()
-          guard i < u.count else { throw fail("unexpected end") }
+          guard i < u.count else { throw fail("the file ends too early") }
           i += 1
           if u[i - 1] == 125 { return .object(pairs) }
-          guard u[i - 1] == 44 else { throw fail("expected “,”") }
+          guard u[i - 1] == 44 else { throw fail("a comma is missing") }
         }
       case 91:
         i += 1
@@ -340,10 +341,10 @@ enum JSON {
         while true {
           list.append(try value(depth + 1))
           space()
-          guard i < u.count else { throw fail("unexpected end") }
+          guard i < u.count else { throw fail("the file ends too early") }
           i += 1
           if u[i - 1] == 93 { return .array(list) }
-          guard u[i - 1] == 44 else { throw fail("expected “,”") }
+          guard u[i - 1] == 44 else { throw fail("a comma is missing") }
         }
       default:
         let start = i
@@ -354,14 +355,14 @@ enum JSON {
         case "true": return .bool(true)
         case "false": return .bool(false)
         default:
-          guard word.range(of: "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$", options: .regularExpression) != nil else { throw fail("unexpected “\(word.prefix(20))”") }
+          guard word.range(of: "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$", options: .regularExpression) != nil else { throw fail(word.isEmpty ? "a value is missing" : "“\(word.prefix(20))” isn't valid here") }
           return .number(word)
         }
       }
     }
     let v = try value(0)
     space()
-    guard i == u.count else { throw fail("extra content after the end") }
+    guard i == u.count else { throw fail("there is extra text after the end") }
     return v
   }
 
@@ -408,7 +409,7 @@ enum JSON {
 
 enum Plist {
   static func parse(_ data: Data) throws -> Value {
-    guard let root = try? PropertyListSerialization.propertyList(from: data, format: nil) else { throw Failure("invalid property list") }
+    guard let root = try? PropertyListSerialization.propertyList(from: data, format: nil) else { throw Failure("It isn't a valid property list.") }
     func go(_ x: Any) -> Value {
       switch x {
       case let d as [String: Any]: return .object(d.keys.sorted().map { ($0, go(d[$0]!)) })
@@ -439,7 +440,7 @@ enum Plist {
 
 enum XMLData {
   static func parse(_ data: Data) throws -> Value {
-    guard let doc = try? XML.read(data), let root = doc.rootElement() else { throw Failure("invalid XML") }
+    guard let doc = try? XML.read(data), let root = doc.rootElement() else { throw Failure("It isn't valid XML.") }
     func go(_ e: XMLElement) -> Value {
       var pairs: [(String, Value)] = (e.attributes ?? []).map { ("@" + ($0.name ?? ""), Value.guess($0.stringValue ?? "")) }
       var text = "", index: [String: Int] = [:]

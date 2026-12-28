@@ -79,6 +79,7 @@ failed, 2 bad arguments. SIGINT and SIGTERM cancel cleanly.
   different sources interleave.
 - No network access.
 - A file's own format is not offered as a target.
+- `targets` lists the formats of the file's own kind first. The wheel relies on it.
 - `targets` only lists what this Mac can do right now, including whether FFmpeg
   was found.
 

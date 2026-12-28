@@ -41,6 +41,32 @@ public struct WheelGeometry: Sendable, Equatable {
     return min(Int(angle / width), count - 1)
   }
 
+  /// Where an arrow key leads: round the ring by the shorter way, one slice at a time, or straight
+  /// across from the far side. It stays where no slice lies further that way. From nowhere it picks
+  /// the slice in that direction.
+  func slice(from current: Int?, toward angle: Double, enabled: [Bool]) -> Int? {
+    /// The way from a slice to the arrow's direction, positive for clockwise.
+    func turn(_ index: Int) -> Double { atan2(sin(angle - mid(index)), cos(angle - mid(index))) }
+    let step = 0.001
+    let others = enabled.indices.filter { enabled[$0] && $0 != current }
+    // Of two that are equally close, the upper one.
+    let nearest = others.min {
+      let a = abs(turn($0)), b = abs(turn($1))
+      return abs(a - b) > step ? a < b : cos(mid($0)) > cos(mid($1)) + step
+    }
+    guard let current, enabled.indices.contains(current) else { return nearest }
+    let away = abs(turn(current))
+    var next = nearest
+    if away < .pi - step {
+      let way = turn(current) > 0 ? 1 : -1
+      next = (1..<max(count, 2)).lazy.map { ((current + way * $0) % count + count) % count }.first { enabled[$0] }
+    }
+    guard let next else { return current }
+    let gain = away - abs(turn(next))
+    // With the ring's two halves an arrow sideways is no closer to either, so it goes to the other one.
+    return gain > step || (gain > -step && away > .pi / 2 - step) ? next : current
+  }
+
   /// Whether a box lies inside a slice, at least `margin` from all four of its edges.
   func contains(_ box: CGRect, in index: Int, margin: CGFloat) -> Bool {
     let nearest = hypot(max(box.minX, min(0, box.maxX)), max(box.minY, min(0, box.maxY)))

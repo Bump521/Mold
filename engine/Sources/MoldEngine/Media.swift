@@ -35,7 +35,7 @@ enum Tools {
 
 enum Media {
   static let nativeInputs: Set<String> = ["mp4", "mov", "m4v", "3gp", "m4a", "mp3", "wav", "aiff", "caf", "flac", "aac", "ac3", "au", "snd"]
-  /// Extra sound formats the Rust helper decodes when FFmpeg is missing.
+  /// Extra audio formats the Rust helper decodes when FFmpeg is missing.
   static let rustInputs: Set<String> = ["ogg", "mka"]
   private static let nativeOutputs: Set<String> = ["m4a", "alac", "wav", "aiff", "caf", "flac", "mp4", "mp4-hevc", "mov", "m4v", "gif"]
   private static let needs: [String: String] = ["mp3": "libmp3lame", "opus": "libopus", "wma": "wmav2", "webm": "libvpx-vp9", "wmv": "wmv2", "prores": "prores_ks"]
@@ -51,7 +51,7 @@ enum Media {
     else if s.group == .video, Source.group(of: target) == .audio || target == "alac", nativeInputs.contains(s.format),
       (try? job.wait({ try await AVURLAsset(url: s.url).loadTracks(withMediaType: .audio).isEmpty })) == true {
       try job.check()
-      throw Failure("\(s.url.lastPathComponent) has no sound in it.")
+      throw Failure("\(s.name) has no audio in it.")
     }
     else if target == "gif" { try nativeGIF(s, out, job) }
     else if Source.group(of: target) == .video || target == "mp4-hevc" { try nativeVideo(s, target, out, job) }
@@ -68,7 +68,7 @@ enum Media {
   }
 
   private static func probe(_ s: Source, _ job: Job) throws -> Info {
-    let unreadable = Failure("\(s.url.lastPathComponent) is damaged or uses a codec Mold can't read.")
+    let unreadable = Failure("\(s.name) is damaged or in a format Mold can't read.")
     let data: Data
     do {
       data = try job.run(Tools.probe(for: Tools.ffmpeg!), ["-v", "error", "-protocol_whitelist", "file", "-show_streams", "-show_format", "-of", "json", "file:" + s.url.path])
@@ -101,8 +101,8 @@ enum Media {
     let info = try probe(s, job)
     let q = job.options.quality
     let wantsVideo = target == "mp4-hevc" || target == "prores" || Source.group(of: target) == .video || target == "gif"
-    if wantsVideo, info.video == nil { throw Failure("\(s.url.lastPathComponent) has no video in it.") }
-    if !wantsVideo, info.audio == nil { throw Failure("\(s.url.lastPathComponent) has no sound in it.") }
+    if wantsVideo, info.video == nil { throw Failure("\(s.name) has no video in it.") }
+    if !wantsVideo, info.audio == nil { throw Failure("\(s.name) has no audio in it.") }
 
     var a = ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1", "-nostats", "-protocol_whitelist", "file,pipe", "-i", "file:" + s.url.path]
     if target == "gif" {
@@ -128,13 +128,12 @@ enum Media {
         a.replaceSubrange((i - 1)...(i + 4), with: ["-vn"])
         do { try job.run(Tools.ffmpeg!, a, onLine: follow); return } catch is Job.ToolError {}
       }
-      let last = error.text.split(separator: "\n").last.map(String.init) ?? "unknown error"
-      if error.text.contains("No space left") { throw Failure("There isn't enough free space.") }
-      throw Failure("\(s.url.lastPathComponent) couldn't be converted (FFmpeg: \(last)).")
+      if error.text.contains("No space left") { throw Failure.noSpace }
+      throw Failure("\(s.name) couldn't be converted. Check that the file opens, or try another format.")
     }
   }
 
-  /// Copies the picture untouched when the container allows it: instant and lossless.
+  /// Copies the video untouched when the container allows it: instant and lossless.
   private static func videoArguments(_ i: Info, _ target: String, _ q: Double) -> [String] {
     let codec = i.video!, plain = i.pixels == "yuv420p" || i.pixels == "yuvj420p"
     let copyable: Bool
@@ -241,13 +240,13 @@ enum Media {
     try? FileManager.default.removeItem(at: out)
     do { try export(asset, AVAssetExportPresetHighestQuality, type, out, job) } catch {
       try job.check()
-      throw Failure("macOS can't read the video in \(s.url.lastPathComponent). Installing FFmpeg may help.")
+      throw Failure("macOS can't read the video in \(s.name). Installing FFmpeg, a free tool, may help.")
     }
   }
 
   private static func export(_ asset: AVAsset, _ preset: String, _ type: AVFileType, _ out: URL, _ job: Job) throws {
     guard let session = AVAssetExportSession(asset: asset, presetName: preset), session.supportedFileTypes.contains(type) else {
-      throw Failure("This file can't be exported in that format.")
+      throw Failure("This file can't be saved in that format. Try another one.")
     }
     session.outputURL = out
     session.outputFileType = type
@@ -258,20 +257,20 @@ enum Media {
       while done.wait(timeout: .now() + 0.2) == .timedOut { job.progress(Double(session.progress)) }
     }
     try job.check()
-    guard session.status == .completed else { throw session.error ?? Failure("The export failed.") }
+    guard session.status == .completed else { throw session.error ?? Failure("This file couldn't be converted. Try another format.") }
   }
 
   private static func nativeAudio(_ s: Source, _ target: String, _ out: URL, _ job: Job) throws {
     if target == "mp3" {
       let wav = job.temp("wav")
       try nativeAudio(s, "wav", wav, job)
-      return try Rust.run("mp3", wav, out, [String(bitrate(job.options.quality))], name: s.url.lastPathComponent, job)
+      return try Rust.run("mp3", wav, out, [String(bitrate(job.options.quality))], name: s.name, job)
     }
     if rustInputs.contains(s.format) {
       let wav = job.temp("wav")
-      try Rust.run("wav", s.url, wav, name: s.url.lastPathComponent, job)
+      try Rust.run("wav", s.url, wav, name: s.name, job)
       if target == "wav" { return try FileManager.default.moveItem(at: wav, to: out) }
-      return try nativeAudio(Source(wav), target, out, job)
+      return try nativeAudio(Source(wav, madeFrom: s), target, out, job)
     }
     do { try systemAudio(s, target, out, job) } catch {
       // macOS stumbles over some valid files, such as certain FLACs.
@@ -279,15 +278,15 @@ enum Media {
       guard Rust.available, !s.url.path.hasPrefix(job.staging.path) else { throw error }
       try? FileManager.default.removeItem(at: out)
       let wav = job.temp("wav")
-      guard (try? Rust.run("wav", s.url, wav, name: s.url.lastPathComponent, job)) != nil else { try job.check(); throw error }
-      try systemAudio(Source(wav), target, out, job)
+      guard (try? Rust.run("wav", s.url, wav, name: s.name, job)) != nil else { try job.check(); throw error }
+      try systemAudio(Source(wav, madeFrom: s), target, out, job)
     }
   }
 
   private static func systemAudio(_ s: Source, _ target: String, _ out: URL, _ job: Job) throws {
     guard let input = try? AVAudioFile(forReading: s.url), input.length > 0 else {
       if target == "m4a" { return try export(AVURLAsset(url: s.url), AVAssetExportPresetAppleM4A, .m4a, out, job) }
-      throw Failure("macOS can't read the sound in \(s.url.lastPathComponent). Installing FFmpeg may help.")
+      throw Failure("macOS can't read the audio in \(s.name). Installing FFmpeg, a free tool, may help.")
     }
     let format = input.processingFormat
     if target == "m4a", format.sampleRate > 48000 || format.channelCount > 2 {
@@ -313,7 +312,7 @@ enum Media {
       settings[AVLinearPCMIsNonInterleaved] = false
     }
     let output = try AVAudioFile(forWriting: out, settings: settings, commonFormat: format.commonFormat, interleaved: format.isInterleaved)
-    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 65536) else { throw Failure("Out of memory.") }
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 65536) else { throw Failure("There isn't enough memory for this file. Close some apps and try again.") }
     // Count frames here: AVAudioFile.framePosition raises an exception for some FLAC files.
     let length = input.length
     var done: AVAudioFramePosition = 0
@@ -330,14 +329,14 @@ enum Media {
   private static func nativeGIF(_ s: Source, _ out: URL, _ job: Job) throws {
     let asset = AVURLAsset(url: s.url)
     let seconds = try job.wait { try await asset.load(.duration).seconds }
-    guard seconds.isFinite, seconds > 0 else { throw Failure("\(s.url.lastPathComponent) has no video in it.") }
+    guard seconds.isFinite, seconds > 0 else { throw Failure("\(s.name) has no video in it.") }
     let generator = AVAssetImageGenerator(asset: asset)
     generator.appliesPreferredTrackTransform = true
     generator.maximumSize = CGSize(width: 640, height: 640)
     generator.requestedTimeToleranceBefore = .zero
     generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 24)
     let count = max(1, Int(seconds * 12))
-    guard let gif = CGImageDestinationCreateWithURL(out as CFURL, "com.compuserve.gif" as CFString, count, nil) else { throw Failure("Can't create the GIF.") }
+    guard let gif = CGImageDestinationCreateWithURL(out as CFURL, "com.compuserve.gif" as CFString, count, nil) else { throw Failure("Mold couldn't create the GIF.") }
     CGImageDestinationSetProperties(gif, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
     for i in 0..<count {
       try job.check()
@@ -346,6 +345,6 @@ enum Media {
       CGImageDestinationAddImage(gif, image, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 1.0 / 12]] as CFDictionary)
       job.progress(Double(i) / Double(count))
     }
-    guard CGImageDestinationFinalize(gif) else { throw Failure("Can't create the GIF.") }
+    guard CGImageDestinationFinalize(gif) else { throw Failure("Mold couldn't create the GIF.") }
   }
 }

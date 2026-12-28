@@ -5,7 +5,9 @@ import Testing
 /// Reports exactly what a test tells it to.
 final class ScriptedConverter: Converter, @unchecked Sendable {
   private(set) var send: AsyncStream<ConvertEvent>.Continuation?
-  func formats(for files: [URL]) -> [Format] { [Format(id: "pdf", title: "PDF", group: "document")] }
+  var list: [Format]
+  init(_ list: [Format] = [Format(id: "pdf", title: "PDF", group: "document")]) { self.list = list }
+  func formats(for files: [URL]) -> [Format] { list }
   func convert(_ files: [URL], to: String, into: URL, quality: Double, combine: Bool) -> AsyncStream<ConvertEvent> {
     AsyncStream { send = $0 }
   }
@@ -67,6 +69,8 @@ final class ScriptedConverter: Converter, @unchecked Sendable {
     await settle { model.isFinishing }
     #expect(model.page == .converting && model.outputs == [output])
     model.back()
+    // Far less time than the green would need.
+    for _ in 0..<1000 where model.page == .converting { await Task.yield() }
     #expect(model.page == .done, "a click skips the rest of the animation")
   }
 
@@ -80,6 +84,8 @@ final class ScriptedConverter: Converter, @unchecked Sendable {
     converter.send?.finish()
     await settle { model.page == .done }
     #expect(!model.isFinishing && model.failures == [Failure(file: a, message: "Broken file")])
+    #expect(model.caption == "1 saved to Downloads, 1 failed")
+    #expect(model.slices.map(\.title) == ["Show in Finder", "Copy", "Convert Again", "New Files", "Errors"])
   }
 
   @Test func cancellingNeverFills() async {
@@ -87,11 +93,64 @@ final class ScriptedConverter: Converter, @unchecked Sendable {
     converter.send?.yield(.progress(source: a, fraction: 0.4))
     await settle { model.progress != nil }
     model.back()
-    converter.send?.yield(.finished(source: a, outputs: [b]))
-    converter.send?.finish()
-    try? await Task.sleep(for: .milliseconds(50))
+    await settle { model.page != .converting }
     #expect(!model.isFinishing && model.outputs.isEmpty)
     if case .formats = model.page {} else { Issue.record("should be back at the formats") }
+  }
+
+  @Test func stoppingKeepsWhatWasSaved() async {
+    await start([a, b])
+    converter.send?.yield(.finished(source: a, outputs: [a]))
+    await settle { model.outputs == [a] }
+    model.back()
+    await settle { model.page == .done }
+    #expect(model.page == .done && model.outputs == [a] && model.lastOutputs == [a])
+    #expect(model.caption == "1 of 2 saved" && !model.isFinishing && model.hole == .close && model.wasStopped)
+    #expect(model.slices.map(\.title) == ["Show in Finder", "Copy", "Convert Again", "New Files"])
+    // Stopping the next one before it saves anything leaves these results, and what they say, as they were.
+    model.press(2)
+    await settle { !model.slices.isEmpty && model.page != .done }
+    model.press(0)
+    #expect(model.page == .converting && !model.wasStopped)
+    model.back()
+    await settle { model.page != .converting }
+    model.back()
+    #expect(model.page == .done && model.wasStopped && model.caption == "1 of 2 saved")
+    // One that runs to its end is not a stopped one.
+    model.press(2)
+    await settle { !model.slices.isEmpty && model.page != .done }
+    model.press(0)
+    for file in [a, b] { converter.send?.yield(.finished(source: file, outputs: [file])) }
+    converter.send?.finish()
+    await settle { model.page == .done }
+    #expect(!model.wasStopped && model.caption == "2 files saved to Downloads")
+  }
+
+  /// The file was saved, but the wheel had not heard of it yet when the stop came.
+  @Test func aFileThatFinishesAsYouStopIsReported() async {
+    await start([a, b])
+    converter.send?.yield(.finished(source: a, outputs: [a]))
+    model.back()
+    await settle { model.page != .converting }
+    #expect(model.page == .done && model.outputs == [a] && model.caption == "1 of 2 saved")
+  }
+
+  @Test func stoppingAfterTheLastFileIsNotAStop() async {
+    await start([a, b])
+    for file in [a, b] { converter.send?.yield(.finished(source: file, outputs: [file])) }
+    model.back()
+    await settle { model.page == .done }
+    #expect(model.caption == "2 files saved to Downloads" && !model.wasStopped)
+  }
+
+  @Test func stoppingWithOneSavedAndOneFailed() async {
+    await start([a, b, photo])
+    converter.send?.yield(.finished(source: a, outputs: [a]))
+    converter.send?.yield(.failed(source: b, message: "Broken file"))
+    await settle { !model.failures.isEmpty }
+    model.back()
+    await settle { model.page == .done }
+    #expect(model.caption == "1 of 3 saved, 1 failed" && model.slices.last?.title == "Errors")
   }
 
   @Test func combiningFilesCountsAsOneJob() async {

@@ -83,12 +83,17 @@ public final class WheelModel {
   public private(set) var returnedTo: Int?
   public private(set) var files: [URL] = []
   public private(set) var formats: [Format] = []
+  /// What the conversion on show has saved, growing as each file is done.
   public private(set) var outputs: [URL] = []
   public private(set) var failures: [Failure] = []
+  /// What the last conversion that saved anything saved. A later one that saves nothing leaves it alone.
+  public private(set) var lastOutputs: [URL] = []
   /// nil while the engine has not reported a fraction.
   public private(set) var progress: Double?
   /// The files are saved and the green is closing the circle.
   public private(set) var isFinishing = false
+  /// The results on show are those of a conversion that was stopped part of the way.
+  public private(set) var wasStopped = false
   /// Counts conversions, so each one starts with an empty wheel.
   public private(set) var run = 0
   /// The buttons that were showing when the conversion began. Their slices stay and fill up.
@@ -103,7 +108,14 @@ public final class WheelModel {
   /// 1 when fully open.
   public var isOpen = false
 
-  public var folder: URL { didSet { defaults.set(folder.path, forKey: "folder") } }
+  public var folder: URL {
+    didSet {
+      defaults.set(folder.path, forKey: "folder")
+      folderName = Self.name(of: folder)
+    }
+  }
+  /// The folder's name as Finder shows it. Remembered, because the wheel reads it on every mouse move.
+  public private(set) var folderName: String
   public var quality: Double { didSet { defaults.set(quality, forKey: "quality") } }
 
   @ObservationIgnored public weak var host: (any WheelHost)?
@@ -111,12 +123,15 @@ public final class WheelModel {
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private var work: Task<Void, Never>?
   /// The way back: each page passed through, and the slice pressed there.
-  @ObservationIgnored private var trail: [Step] = []
+  private var trail: [Step] = []
   /// The slice being pressed while it picks files, so the pages that follow can go back to it.
   @ObservationIgnored private var opener: Step?
 
   private struct Step { let page: Page, index: Int }
-  @ObservationIgnored private var lastFormat: (id: String, title: String, combine: Bool)?
+  /// The name of the format being converted to.
+  @ObservationIgnored private var target = ""
+  /// The files the results on show were made from, how many of them were saved, and the name of the folder.
+  @ObservationIgnored private var converted: (files: [URL], saved: Int, folder: String) = ([], 0, "")
 
   public init(converter: any Converter, defaults: UserDefaults = .standard) {
     self.converter = converter
@@ -124,26 +139,30 @@ public final class WheelModel {
     let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
     let saved = defaults.string(forKey: "folder").map { URL(filePath: $0, directoryHint: .isDirectory) }
     folder = saved.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } ?? downloads
+    folderName = ""
     quality = defaults.object(forKey: "quality") as? Double ?? 0.85
+    folderName = Self.name(of: folder)
   }
 
+  private static func name(of folder: URL) -> String { FileManager.default.displayName(atPath: folder.path) }
+
   // MARK: Slices
+
+  private static let qualities = [("Best", 1.0), ("Balanced", 0.85), ("Small", 0.6)]
 
   public var slices: [Slice] {
     switch page {
     case .home:
       [
-        Slice("Choose", "plus", .choose),
+        Slice("Choose…", "plus", .choose),
         Slice("Paste", "doc.on.clipboard.fill", .paste),
-        Slice("Quality", "dial.medium.fill", .quality),
-        Slice("Settings", "gearshape.fill", .settings),
-        Slice("Save to", "folder.fill", .saveTo),
-        Slice("Last file", "clock.fill", .showLast, isEnabled: !outputs.isEmpty),
+        Slice("Quality", "dial.medium.fill", .quality, detail: Self.qualities.first { isQuality($0.1) }?.0),
+        Slice("Settings…", "gearshape.fill", .settings),
+        Slice("Save To…", "folder.fill", .saveTo, detail: folderName),
+        Slice("Last File", "clock.fill", .showLast, isEnabled: !lastOutputs.isEmpty),
       ]
     case .quality:
-      [("Best", 1.0), ("Balanced", 0.85), ("Small", 0.6)].map {
-        Slice($0.0, nil, .setQuality($0.1), isOn: abs(quality - $0.1) < 0.01)
-      }
+      Self.qualities.map { Slice($0.0, nil, .setQuality($0.1), isOn: isQuality($0.1)) }
     case .reading, .converting:
       []
     case .formats(let group, let offset):
@@ -153,11 +172,19 @@ public final class WheelModel {
     }
   }
 
+  private func isQuality(_ value: Double) -> Bool { abs(quality - value) < 0.01 }
+
   private var doneSlices: [Slice] {
-    let again = Slice("Another", "arrow.trianglehead.2.clockwise.rotate.90", .another)
-    let new = Slice("New", "plus", .startOver)
-    guard !outputs.isEmpty else { return [again, new] }
-    return [Slice("Show", "folder.fill", .show), Slice("Copy", "doc.on.doc.fill", .copy), again, new]
+    var list: [Slice] = []
+    if !outputs.isEmpty {
+      list = [Slice("Show in Finder", "finder", .show), Slice("Copy", "doc.on.doc.fill", .copy)]
+    }
+    list += [
+      Slice("Convert Again", "arrow.trianglehead.2.clockwise.rotate.90", .another),
+      Slice("New Files", "doc.fill.badge.plus", .startOver),
+    ]
+    if !failures.isEmpty { list.append(Slice("Errors", "exclamationmark.triangle.fill", .errors)) }
+    return list
   }
 
   private var entries: [Slice] {
@@ -168,23 +195,34 @@ public final class WheelModel {
     return list
   }
 
+  /// If everything fits on one page, it is all there. Otherwise the formats of the file's own kind come
+  /// first, and each other kind has one slice after them.
   private func formatSlices(group: String?, offset: Int) -> [Slice] {
-    var list = entries
-    if let group {
-      list = list.filter { Self.group(of: $0) == group }
-    } else if list.count > Self.maxSlices {
-      var groups: [String] = []
-      for name in list.compactMap(Self.group(of:)) where !groups.contains(name) { groups.append(name) }
-      if groups.count > 1 {
-        list = groups.map { name in
-          let members = list.filter { Self.group(of: $0) == name }
-          return members.count == 1 ? members[0] : Slice(Self.groupTitle(name), Self.groupSymbol(name), .group(name))
-        }
-      }
+    let all = entries
+    if let group { return paged(all.filter { Self.group(of: $0) == group }, group: group, offset: offset) }
+    guard all.count > Self.maxSlices else { return all }
+    var kinds: [String] = []
+    for name in all.compactMap(Self.group(of:)) where !kinds.contains(name) { kinds.append(name) }
+    // The engine lists a file's own kind first.
+    let own = all.filter { Self.group(of: $0) == kinds[0] }
+    let others = kinds.dropFirst().map { name in
+      let members = all.filter { Self.group(of: $0) == name }
+      return members.count == 1 ? members[0] : Slice(Self.groupTitle(name), nil, .group(name))
     }
-    guard list.count > Self.maxSlices else { return list }
-    let page = Array(list.dropFirst(offset).prefix(Self.maxSlices - 1))
-    return page + [Slice("More", "ellipsis", .more(group: group, offset: offset + Self.maxSlices - 1))]
+    // With too many kinds to stand beside a format and More, they are paged like the formats.
+    guard others.count < Self.maxSlices - 1 else { return paged(own + others, group: nil, offset: offset) }
+    return paged(own, then: others, group: nil, offset: offset)
+  }
+
+  /// A page of `list`, with a last slice that opens the next page. The slices in `others` are on the first page only.
+  private func paged(_ list: [Slice], then others: [Slice] = [], group: String?, offset: Int) -> [Slice] {
+    guard list.count + others.count > Self.maxSlices else { return list + others }
+    let room = Self.maxSlices - 1, first = room - others.count, rest = list.count - first
+    // The later pages share what is left evenly, so none has a single format.
+    let pages = (rest + room - 1) / room
+    let end = offset + (offset == 0 ? first : (rest + pages - 1) / pages)
+    let more = Slice("More", nil, .more(group: group, offset: end < list.count ? end : 0))
+    return list.dropFirst(offset).prefix(end - offset) + (offset == 0 ? others : []) + [more]
   }
 
   private static func group(of slice: Slice) -> String? {
@@ -199,25 +237,30 @@ public final class WheelModel {
     group == "model" ? "3D" : group.prefix(1).uppercased() + group.dropFirst()
   }
 
-  private static func groupSymbol(_ group: String) -> String {
-    switch group {
-    case "image": "photo.fill"
-    case "document": "doc.fill"
-    case "data": "tablecells.fill"
-    case "audio": "waveform"
-    case "video": "film.fill"
-    case "archive": "archivebox.fill"
-    case "font": "textformat"
-    case "model": "cube.fill"
-    case "subtitle": "captions.bubble.fill"
-    default: "square.fill"
+  /// What the page is called, for VoiceOver.
+  public var pageTitle: String {
+    switch page {
+    case .home: "Mold"
+    case .quality: "Quality"
+    case .reading: "Reading \(subject)"
+    case .formats(nil, let offset): offset == 0 ? "Formats for \(subject)" : "More formats for \(subject)"
+    case .formats(let group?, let offset):
+      offset == 0 ? "\(Self.groupTitle(group)) formats" : "More \(group == "model" ? "3D" : group) formats"
+    case .converting: "Converting \(subject) to \(target)"
+    case .done: "Results"
     }
   }
 
-  /// What the page is called, for VoiceOver.
-  public var pageTitle: String { "Mold" }
-
-  public var hole: Hole { page == .home ? .empty : .back }
+  /// Always says what `back()` does.
+  public var hole: Hole {
+    switch page {
+    case .home: .empty
+    // Also while the green closes the circle: the click ends that and shows the results, as stopping does.
+    case .converting: .stop
+    case .done: .close
+    case .quality, .reading, .formats: trail.isEmpty ? .close : .back
+    }
+  }
 
   /// The one line of text under the wheel, or nil for none.
   public var caption: String? {
@@ -225,12 +268,20 @@ public final class WheelModel {
     switch page {
     case .home, .quality: return nil
     case .reading, .formats: return subject
-    case .converting: return lastFormat.map { "\(subject) to \($0.title)" }
-    case .done:
-      if outputs.isEmpty { return failures.first?.message ?? "Nothing was converted" }
-      let saved = outputs.count == 1 ? outputs[0].lastPathComponent : "\(outputs.count) files saved"
-      return failures.isEmpty ? saved : "\(saved), \(failures.count) failed"
+    case .converting: return "\(subject) to \(target)"
+    case .done: return result
     }
+  }
+
+  private var result: String {
+    let failed = failures.isEmpty ? "" : ", \(failures.count) failed"
+    if wasStopped { return "\(converted.saved) of \(converted.files.count) saved\(failed)" }
+    if outputs.isEmpty {
+      if failures.count > 1 { return "\(failures.count) files failed" }
+      return failures.first?.message ?? "Nothing was converted"
+    }
+    if !failures.isEmpty { return "\(outputs.count) saved to \(converted.folder)\(failed)" }
+    return outputs.count == 1 ? "Saved to \(converted.folder)" : "\(outputs.count) files saved to \(converted.folder)"
   }
 
   private var subject: String {
@@ -244,6 +295,8 @@ public final class WheelModel {
     highlighted = nil
     note = nil
     if page != .converting, page != .done {
+      // Files that were still being read when the wheel closed must not turn the page later.
+      work?.cancel()
       trail = []
       go(.home)
     }
@@ -252,6 +305,7 @@ public final class WheelModel {
   public func load(_ urls: [URL]) {
     let urls = urls.filter(\.isFileURL)
     guard !urls.isEmpty, page != .converting else { return }
+    let hadResults = page == .done
     files = urls
     formats = []
     // Files that no slice asked for, such as dropped ones, leave nothing to go back to.
@@ -264,7 +318,7 @@ public final class WheelModel {
       guard !Task.isCancelled else { return }
       formats = found
       if found.isEmpty {
-        if !goBack() { go(.home) }
+        if !goBack() { go(hadResults ? .done : .home) }
         note = urls.count == 1 ? "Mold can't convert this file" : "These files share no format"
       } else {
         go(.formats(group: nil, offset: 0))
@@ -283,7 +337,10 @@ public final class WheelModel {
     case .paste:
       let urls = host?.filesOnClipboard() ?? []
       if urls.isEmpty { note = "Copy a file first" } else { load(urls) }
-    case .showLast, .show:
+    case .showLast:
+      host?.reveal(lastOutputs)
+      finish()
+    case .show:
       host?.reveal(outputs)
       finish()
     case .copy:
@@ -292,27 +349,21 @@ public final class WheelModel {
     case .saveTo: host?.chooseFolder()
     case .quality: enter(.quality, from: index)
     case .settings: host?.showSettings()
-    case .setQuality(let value):
-      quality = value
-      goBack()
+    case .setQuality(let value): quality = value
     case .group(let name): enter(.formats(group: name, offset: 0), from: index)
     case .errors: host?.showErrors(failures)
-    case .more:
-      if case .formats(let group, let offset) = page {
-        let total = group == nil ? entries.count : entries.filter { Self.group(of: $0) == group }.count
-        let next = offset + Self.maxSlices - 1
-        if next < total {
-          enter(.formats(group: group, offset: next), from: index)
-        } else {
-          // Round to the first page, which goes back to where it did before.
-          let first = Page.formats(group: group, offset: 0)
-          if let at = trail.firstIndex(where: { $0.page == first }) { trail.removeSubrange(at...) }
-          go(first)
-        }
+    case .more(let group, let offset):
+      let next = Page.formats(group: group, offset: offset)
+      if offset > 0 {
+        enter(next, from: index)
+      } else {
+        // Round to the first page, which goes back to where it did before.
+        if let at = trail.firstIndex(where: { $0.page == next }) { trail.removeSubrange(at...) }
+        go(next)
       }
     case .format(let format): convert(to: format.id, title: format.title, combine: false, from: index)
     case .combine: convert(to: "pdf", title: "one PDF", combine: true, from: index)
-    case .another: load(files)
+    case .another: load(converted.files)
     case .startOver:
       trail = []
       go(.home)
@@ -323,12 +374,8 @@ public final class WheelModel {
   public func back() {
     note = nil
     switch page {
-    case .converting where isFinishing:
-      work?.cancel()
-      go(.done)
-    case .converting:
-      work?.cancel()
-      goBack()
+    // The conversion itself turns the page, once it knows what was saved.
+    case .converting: work?.cancel()
     case .done: finish()
     default:
       if page == .reading { work?.cancel() }
@@ -351,47 +398,55 @@ public final class WheelModel {
   }
 
   private func convert(to id: String, title: String, combine: Bool, from index: Int) {
-    lastFormat = (id, title, combine)
+    target = title
+    let earlier = (outputs, failures, wasStopped)
     outputs = []
     failures = []
+    wasStopped = false
     progress = nil
     isFinishing = false
     run += 1
     filling = slices
-    // The last results are gone now, so their page is no longer a step back.
-    trail.removeAll { $0.page == .done }
     enter(.converting, from: index)
+    let files = files, folderName = folderName
     let stream = converter.convert(files, to: id, into: folder, quality: quality, combine: combine)
-    let total = combine ? 1 : Double(max(files.count, 1))
+    let total = combine ? 1 : max(files.count, 1)
     work = Task {
       var fractions: [URL: Double] = [:]
-      var saved: [URL] = []
-      var failed: [Failure] = []
+      var saved = 0
+      // Stopping ends the stream, but what was saved just before that still arrives.
       for await event in stream {
-        if Task.isCancelled { return }
         switch event {
         case .progress(let source, let fraction): fractions[source] = fraction
         case .finished(let source, let urls):
           fractions[source] = 1
-          saved += urls
+          saved += 1
+          outputs += urls
         case .failed(let source, let message):
           // A failed file must not look like progress.
           fractions[source] = 0
-          failed.append(Failure(file: source, message: message))
+          failures.append(Failure(file: source, message: message))
         }
         if total > 1 || fractions.values.contains(where: { $0 < 1 }) || progress != nil {
-          progress = min(fractions.values.reduce(0, +) / total, 1)
+          progress = min(fractions.values.reduce(0, +) / Double(total), 1)
         }
       }
-      if Task.isCancelled { return }
-      outputs = saved
-      failures = failed
-      if failed.isEmpty, !saved.isEmpty {
-        // The files are already saved; this only lets the green close the circle.
+      let isCutShort = Task.isCancelled && saved + failures.count < total
+      if isCutShort, outputs.isEmpty {
+        // As if it had never started: the results from before are back too.
+        (outputs, failures, wasStopped) = earlier
+        goBack()
+        return
+      }
+      if !outputs.isEmpty { lastOutputs = outputs }
+      converted = (files, saved, folderName)
+      wasStopped = isCutShort
+      if failures.isEmpty, !outputs.isEmpty, !isCutShort {
+        // The files are already saved; this only lets the green close the circle. A click skips it.
         isFinishing = true
         try? await Task.sleep(for: .seconds(WheelMotion.fillDuration + 0.05))
-        if Task.isCancelled { return }
       }
+      trail = []
       go(.done)
     }
   }
@@ -414,6 +469,7 @@ public final class WheelModel {
     page = next
     returnedTo = index
     highlighted = nil
+    pressed = nil
     turn += 1
   }
 }

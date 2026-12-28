@@ -68,9 +68,19 @@ struct Source {
   let format: String  // "" when unknown
   let isFolder: Bool
   let group: Group?
+  /// What messages call the file. A long name is cut in the middle, to leave room for the reason.
+  private(set) var name: String
+
+  /// A file made on the way, which goes by the name of the one it came from.
+  init(_ url: URL, madeFrom original: Source) {
+    self.init(url)
+    name = original.name
+  }
 
   init(_ url: URL) {
     self.url = url
+    let full = url.lastPathComponent
+    name = full.count > 40 ? "\(full.prefix(24))…\(full.suffix(15))" : full
     var isDir: ObjCBool = false
     FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
     let name = url.lastPathComponent.lowercased()
@@ -89,7 +99,7 @@ struct Source {
     let sniffed = Source.sniff(head)
     var found = Source.group(of: format)
     if let sniffed {
-      // A wrong extension on a picture or PDF is common; the bytes win.
+      // A wrong extension on an image or PDF is common; the bytes win.
       let mislabelled = found == .image && Source.group(of: sniffed) == .image && ["jpg", "png", "gif", "webp", "heic", "avif"].contains(format)
       if found == nil || mislabelled || sniffed == "pdf" { format = sniffed }
     } else if found == nil, Source.looksLikeText(head) {
@@ -231,7 +241,7 @@ enum Routes {
     case .font: return try Fonts.convert(first, to: target, job: job)
     case .model: return try Models.convert(first, to: target, job: job)
     case .subtitle: return try Subtitles.convert(first, to: target, job: job)
-    case nil: throw Failure("Mold doesn't recognise \(first.url.lastPathComponent).")
+    case nil: throw Failure("Mold doesn't recognize \(first.name).")
     }
   }
 }

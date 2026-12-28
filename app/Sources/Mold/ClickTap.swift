@@ -6,10 +6,10 @@ import MoldWheel
 /// allows only with the Accessibility permission. Every other event passes untouched.
 @MainActor
 final class ClickTap {
-  var onOpen: () -> Void = {}
-  var onClose: () -> Void = {}
-  var onTrack: () -> Void = {}
-  var onRelease: () -> Void = {}
+  var onOpen: @MainActor @Sendable () -> Void = {}
+  var onClose: @MainActor @Sendable () -> Void = {}
+  var onTrack: @MainActor @Sendable () -> Void = {}
+  var onRelease: @MainActor @Sendable () -> Void = {}
   /// Whether the wheel is open, and whether the cursor is on it.
   var wheel: () -> (isOpen: Bool, isUnderCursor: Bool) = { (false, false) }
 
@@ -19,6 +19,8 @@ final class ClickTap {
 
   /// Asking also adds Mold to the list in System Settings, switched off, without showing anything.
   static var isAllowed: Bool { AXIsProcessTrusted() }
+
+  var isRunning: Bool { tap != nil }
 
   func start() -> Bool {
     if tap != nil { return true }
@@ -62,7 +64,7 @@ final class ClickTap {
       return true
     }
     let state = wheel()
-    let action: () -> Void
+    let action: @MainActor @Sendable () -> Void
     switch shortcut.handle(kind, flags: event.flags, isWheelOpen: state.isOpen, isOnWheel: state.isUnderCursor) {
     case .pass: return true
     case .passPlain:
@@ -73,8 +75,9 @@ final class ClickTap {
     case .track: action = onTrack
     case .release: action = onRelease
     }
-    // Answer the system first, then do the work.
-    DispatchQueue.main.async { MainActor.assumeIsolated(action) }
+    // Answer the system first, then do the work. Not on the main queue: the work can open a dialog,
+    // and the queue would stand still until it closes.
+    RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated(action) }
     return false
   }
 }

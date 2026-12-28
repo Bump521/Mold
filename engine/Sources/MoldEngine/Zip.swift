@@ -48,7 +48,7 @@ struct ZipWriter {
   mutating func add(_ name: String, _ data: Data, store: Bool = false) throws {
     let packed = store ? nil : Deflate.pack(data)
     let stored = packed ?? data
-    guard body.count + stored.count < 0xFFFF_0000, count < 65000 else { throw Failure("The result is too large for this format.") }
+    guard body.count + stored.count < 0xFFFF_0000, count < 65000 else { throw Failure("The result is too large for this format. Try another one.") }
     let offset = UInt32(body.count)
     var header = Data()
     header.appendLE16(20); header.appendLE16(0x0800); header.appendLE16(packed == nil ? 0 : 8)

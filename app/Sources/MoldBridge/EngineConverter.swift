@@ -22,7 +22,11 @@ public struct EngineConverter: Converter {
         for await event in events {
           switch event {
           case .progress(let source, let fraction): continuation.yield(.progress(source: source, fraction: fraction))
-          case .finished(let source, let outputs): continuation.yield(.finished(source: source, outputs: outputs))
+          case .finished(let source, let outputs):
+            // Stopped a moment ago, so nobody hears about these files any more: they must not stay either.
+            if case .terminated = continuation.yield(.finished(source: source, outputs: outputs)) {
+              for output in outputs { try? FileManager.default.removeItem(at: output) }
+            }
           case .failed(let source, let message): continuation.yield(.failed(source: source, message: message))
           case .started, .done: break
           }

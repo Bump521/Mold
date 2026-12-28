@@ -27,17 +27,31 @@ public final class WheelPanel: NSPanel {
 
 /// Mouse, keyboard and drops, resolved with plain geometry.
 final class WheelInputView: NSView {
+  /// What a click can land on.
+  private enum Target: Equatable { case slice(Int), hole, outside, nothing }
+
   private let model: WheelModel
-  private var pressed: Int?
+  /// Where the mouse button went down, and on which page. A click counts only if it ends there too.
+  private var down: (target: Target, turn: Int)?
+  let speaker: WheelSpeaker
+  /// Answers a shortcut that can't be used now.
+  lazy var refuse: () -> Void = { [weak self] in if self?.isShown == true { NSSound.beep() } }
 
   init(model: WheelModel, frame: NSRect) {
     self.model = model
+    speaker = WheelSpeaker(model)
     super.init(frame: frame)
     let hosting = NSHostingView(rootView: WheelView(model: model))
     hosting.frame = bounds
     hosting.autoresizingMask = [.width, .height]
     addSubview(hosting)
     registerForDraggedTypes([.fileURL])
+    speaker.say = { [weak self] text, priority in
+      guard self?.isShown == true else { return }
+      NSAccessibility.post(
+        element: NSApplication.shared, notification: .announcementRequested,
+        userInfo: [.announcement: text, .priority: priority.rawValue])
+    }
   }
 
   required init?(coder: NSCoder) { fatalError("not used") }
@@ -45,6 +59,42 @@ final class WheelInputView: NSView {
   override var acceptsFirstResponder: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+
+  /// Nothing is heard from a wheel that isn't on screen, as in the tests.
+  private var isShown: Bool { window?.isVisible == true }
+
+  // MARK: VoiceOver
+
+  /// `hitTest` keeps the mouse here, so VoiceOver has to be sent on to the slices.
+  override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+    onMain { subviews.first?.accessibilityHitTest(point) }
+  }
+
+  /// The slice the arrow keys are on, or the whole wheel.
+  override var accessibilityFocusedUIElement: Any? { onMain { focused } }
+
+  private var focused: Any? {
+    guard let window, let index = model.highlighted else { return subviews.first?.accessibilityChildren()?.first }
+    let geometry = WheelGeometry(count: model.slices.count)
+    let place = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
+    let point = convert(NSPoint(x: bounds.midX + place.x, y: bounds.midY - place.y), to: nil)
+    return subviews.first?.accessibilityHitTest(window.convertPoint(toScreen: point))
+  }
+
+  /// AppKit asks on the main thread, but doesn't declare it.
+  private nonisolated func onMain(_ find: @MainActor () -> Any?) -> Any? {
+    nonisolated(unsafe) var found: Any?
+    MainActor.assumeIsolated { found = find() }
+    return found
+  }
+
+  /// Moves the highlight and takes VoiceOver along.
+  private func move(_ highlight: () -> Void) {
+    let before = model.highlighted
+    highlight()
+    guard isShown, model.highlighted != before, let focused else { return }
+    NSAccessibility.post(element: focused, notification: .focusedUIElementChanged)
+  }
 
   override func updateTrackingAreas() {
     trackingAreas.forEach(removeTrackingArea)
@@ -57,50 +107,92 @@ final class WheelInputView: NSView {
     return CGPoint(x: point.x - bounds.midX, y: bounds.midY - point.y)
   }
 
-  override func mouseMoved(with event: NSEvent) { model.highlight(at: offset(event)) }
-  override func mouseExited(with event: NSEvent) { model.highlighted = nil }
+  override func mouseMoved(with event: NSEvent) {
+    model.highlight(at: offset(event))
+    showPressed()
+  }
+  override func mouseExited(with event: NSEvent) {
+    model.highlighted = nil
+    showPressed()
+  }
   override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
 
+  private func target(_ event: NSEvent) -> Target {
+    let point = offset(event)
+    if let index = model.highlighted { return .slice(index) }
+    if WheelGeometry.isHole(point) { return .hole }
+    return hypot(point.x, point.y) > WheelGeometry.outerRadius ? .outside : .nothing
+  }
+
+  /// A slice looks pressed while the button is down on it, and not while dragged off it.
+  /// The model lets go of it when the page changes.
+  private func showPressed() {
+    var index: Int?
+    if let down, down.turn == model.turn, case .slice(let slice) = down.target, slice == model.highlighted { index = slice }
+    if model.pressed != index { model.pressed = index }
+  }
+
   override func mouseDown(with event: NSEvent) {
-    mouseMoved(with: event)
-    pressed = model.highlighted
+    model.highlight(at: offset(event))
+    down = (target(event), model.turn)
+    showPressed()
   }
 
   override func mouseUp(with event: NSEvent) {
-    defer { pressed = nil }
-    mouseMoved(with: event)
-    if let index = model.highlighted {
-      if index == pressed { model.press(index) }
-    } else if pressed == nil {
-      let point = offset(event)
-      if WheelGeometry.isHole(point) {
-        model.back()
-      } else if hypot(point.x, point.y) > WheelGeometry.outerRadius {
-        model.host?.dismiss()
-      }
+    model.highlight(at: offset(event))
+    let began = down
+    down = nil
+    showPressed()
+    let target = target(event)
+    guard let began, began.target == target, began.turn == model.turn else { return }
+    switch target {
+    case .slice(let index): model.press(index)
+    case .hole: model.back()
+    case .outside: model.host?.dismiss()
+    case .nothing: break
     }
   }
+
+  // MARK: Keys
 
   override func keyDown(with event: NSEvent) {
+    // The panel keeps the keyboard for a moment while the wheel closes.
+    guard model.isOpen else { return }
+    let keys = event.modifierFlags
+    guard !keys.contains(.command) else { return super.keyDown(with: event) }
     switch event.keyCode {
+    case 123: move { model.moveHighlight(toward: .left) }
+    case 124: move { model.moveHighlight(toward: .right) }
+    case 125: move { model.moveHighlight(toward: .down) }
+    case 126: move { model.moveHighlight(toward: .up) }
+    case 48: move { model.moveHighlight(by: keys.contains(.shift) ? -1 : 1) }
+    // A key held down must not run on into the next page.
+    case _ where event.isARepeat: break
     case 53: model.back()
-    case 123, 126: model.moveHighlight(by: -1)
-    case 124, 125, 48: model.moveHighlight(by: 1)
     case 36, 49, 76: if let index = model.highlighted { model.press(index) }
     default:
-      if let digit = event.charactersIgnoringModifiers.flatMap(Int.init), digit > 0 {
-        model.press(digit - 1)
-      } else {
-        super.keyDown(with: event)
-      }
+      if let digit = event.digit, digit > 0 { model.press(digit - 1) } else { super.keyDown(with: event) }
     }
   }
 
+  /// Reaches the key window before any menu, also while another app is in front.
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-          event.charactersIgnoringModifiers == "v", let files = model.host?.filesOnClipboard(), !files.isEmpty
-    else { return super.performKeyEquivalent(with: event) }
-    model.load(files)
+    guard event.type == .keyDown, let command = WheelCommand(event) else { return super.performKeyEquivalent(with: event) }
+    guard model.isOpen, !event.isARepeat else { return true }
+    switch command {
+    case .settings: if !model.press(.settings) { model.host?.showSettings() }
+    case .close: model.host?.dismiss()
+    case .quit: model.host?.quit()
+    case .stop: model.back()
+    // New files would take the place of the ones being converted.
+    case .choose where model.page == .converting, .paste where model.page == .converting: refuse()
+    case .choose: if !model.press(.choose) { model.host?.chooseFiles() }
+    case .paste:
+      // On the first page this also says so when there is nothing to paste.
+      guard !model.press(.paste) else { break }
+      let files = model.host?.filesOnClipboard() ?? []
+      if files.isEmpty { refuse() } else { model.load(files) }
+    }
     return true
   }
 

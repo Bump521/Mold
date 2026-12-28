@@ -3,6 +3,20 @@ import Foundation
 struct Failure: Error {
   let message: String
   init(_ message: String) { self.message = message }
+
+  static let noSpace = Failure("There isn't enough free space. Free up some space and try again.")
+
+  /// The words for any error, also one from the system that nobody would understand.
+  static func message(for error: Error, _ s: Source) -> String {
+    if let failure = error as? Failure { return failure.message }
+    let system = error as NSError
+    let cause = system.userInfo[NSUnderlyingErrorKey] as? NSError ?? system
+    if system.domain == NSCocoaErrorDomain, system.code == NSFileWriteOutOfSpaceError { return noSpace.message }
+    if cause.domain == NSPOSIXErrorDomain, cause.code == Int(ENOSPC) { return noSpace.message }
+    // Apple's messages about files and folders are written for people.
+    if system.domain == NSCocoaErrorDomain { return system.localizedDescription }
+    return "\(s.name) couldn't be converted. It may be damaged."
+  }
 }
 
 /// A finished file waiting in the staging folder.
@@ -73,13 +87,15 @@ final class Job: @unchecked Sendable {
 
   func perform(_ inputs: [Source], to target: String, into folder: URL) throws -> [URL] {
     let fm = FileManager.default
-    guard Formats.target(target) != nil else { throw Failure("Mold doesn't know the format “\(target)”.") }
+    guard Formats.target(target) != nil else { throw Failure("Mold can't convert to “\(target)”.") }
     for input in inputs {
       guard fm.isReadableFile(atPath: input.url.path) else {
-        throw Failure("Can't open \(input.url.lastPathComponent).")
+        throw Failure(fm.fileExists(atPath: input.url.path)
+          ? "Mold isn't allowed to open \(input.name). Check its permissions in Finder."
+          : "\(input.name) can't be found. It may have been moved or deleted.")
       }
       guard Routes.targets(for: input).contains(target) else {
-        throw Failure("\(input.url.lastPathComponent) can't be converted to \(Formats.target(target)!.title).")
+        throw Failure(target == "folder" ? "\(input.name) isn't an archive, so there is nothing to extract." : "\(input.name) can't be converted to \(Formats.target(target)!.title).")
       }
     }
     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -89,7 +105,7 @@ final class Job: @unchecked Sendable {
 
     let made = try Routes.convert(inputs, to: target, job: self)
     try check()
-    guard !made.isEmpty else { throw Failure("The conversion produced nothing.") }
+    guard !made.isEmpty else { throw Failure("\(inputs[0].name) has nothing in it to convert.") }
     var placed: [URL] = []
     do {
       for output in made { placed.append(try place(output, in: folder)) }
@@ -113,9 +129,10 @@ final class Job: @unchecked Sendable {
         try FileManager.default.moveItem(at: output.file, to: to)
         return to
       }
-      throw Failure("Can't save to \(folder.lastPathComponent): \(String(cString: strerror(errno))).")
+      if errno == ENOSPC { throw Failure.noSpace }
+      throw Failure("Mold can't save to \(folder.lastPathComponent). Choose another folder.")
     }
-    throw Failure("Too many files named \(stem) in \(folder.lastPathComponent).")
+    throw Failure("\(folder.lastPathComponent) has too many files with this name. Choose another folder.")
   }
 
   // MARK: Child processes

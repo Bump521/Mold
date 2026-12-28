@@ -5,6 +5,17 @@ import Testing
 
 /// A few real conversions through the bridge, one per kind of file.
 @Suite struct Bridge {
+  /// The wheel shows the kind of the first format directly, so that has to be the file's own kind.
+  @Test(arguments: [
+    ("png", "image"), ("svg", "image"), ("gif", "image"), ("mp3", "audio"), ("flac", "audio"), ("mp4", "video"), ("avi", "video"),
+    ("docx", "document"), ("pdf", "document"), ("md", "document"), ("json", "data"), ("csv", "data"), ("zip", "archive"),
+    ("ttf", "font"), ("obj", "model"), ("srt", "subtitle"),
+  ])
+  func ownKindComesFirst(name: String, group: String) {
+    let formats = EngineConverter().formats(for: [URL(filePath: "/tmp/sample.\(name)")])
+    #expect(formats.first?.group == group)
+  }
+
   @Test(arguments: [
     ("table.csv", "name,age\nMaya,31\n", "json"),
     ("notes.md", "# Title\n\nHello **there**\n", "html"),

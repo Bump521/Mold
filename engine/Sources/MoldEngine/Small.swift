@@ -3,7 +3,7 @@ import ModelIO
 
 enum Fonts {
   static func convert(_ s: Source, to target: String, job: Job) throws -> [Output] {
-    let name = s.url.lastPathComponent
+    let name = s.name
     if s.format == "woff2" {
       let raw = job.temp()
       try Rust.run("unwoff2", s.url, raw, name: name, job)
@@ -11,7 +11,7 @@ enum Fonts {
       let font = job.temp(ext)
       try FileManager.default.moveItem(at: raw, to: font)
       if target == "ttf" { return [Output(file: font, stem: s.stem, ext: ext)] }
-      return try convert(Source(font), to: target, job: job).map { Output(file: $0.file, stem: s.stem, ext: $0.ext) }
+      return try convert(Source(font, madeFrom: s), to: target, job: job).map { Output(file: $0.file, stem: s.stem, ext: $0.ext) }
     }
     if target == "woff2" {
       let font = s.format == "woff" ? try convert(s, to: "ttf", job: job)[0].file : s.url, out = job.temp("woff2")
@@ -19,7 +19,7 @@ enum Fonts {
       return [Output(file: out, stem: s.stem, ext: "woff2")]
     }
     let input = [UInt8](try Data(contentsOf: s.url))
-    let damaged = Failure("\(s.url.lastPathComponent) is a damaged or unsupported font.")
+    let damaged = Failure("\(s.name) is damaged or isn't a font Mold can read.")
     func u16(_ at: Int) throws -> Int { guard at + 2 <= input.count else { throw damaged }; return Int(input[at]) << 8 | Int(input[at + 1]) }
     func u32(_ at: Int) throws -> Int { try u16(at) << 16 | u16(at + 2) }
     func slice(_ at: Int, _ n: Int) throws -> Data { guard at >= 0, n >= 0, at + n <= input.count else { throw damaged }; return Data(input[at..<(at + n)]) }
@@ -43,7 +43,7 @@ enum Fonts {
       }
     } else {
       flavor = try u32(0)
-      if flavor == 0x7474_6366 { throw Failure("Font collections (TTC) aren't supported.") }
+      if flavor == 0x7474_6366 { throw Failure("\(s.name) is a font collection. Mold can only convert single fonts.") }
       for i in 0..<(try u16(4)) {
         let e = 12 + i * 16
         tables.append(Table(tag: try slice(e, 4), checksum: try u32(e + 4), data: try slice(u32(e + 8), u32(e + 12))))
@@ -99,15 +99,15 @@ enum Models {
     var url = s.url
     if s.format == "glb" || s.format == "gltf" {
       url = job.temp("obj")
-      try Rust.run("obj", s.url, url, name: s.url.lastPathComponent, job)
+      try Rust.run("obj", s.url, url, name: s.name, job)
       if target == "obj" { return [Output(file: url, stem: s.stem, ext: "obj")] }
     }
     let asset = MDLAsset(url: url)
     guard asset.count > 0, asset.childObjects(of: MDLMesh.self).count > 0 else {
-      throw Failure("\(s.url.lastPathComponent) has no 3D shapes Mold can read.")
+      throw Failure("\(s.name) has no 3D shapes Mold can read.")
     }
     let out = job.temp(target)
-    do { try asset.export(to: out) } catch { throw Failure("macOS couldn't write this model as \(target.uppercased()).") }
+    do { try asset.export(to: out) } catch { throw Failure("macOS couldn't save \(s.name) as \(Formats.target(target)!.title). Try another format.") }
     return [Output(file: out, stem: s.stem, ext: target)]
   }
 }
@@ -118,7 +118,7 @@ enum Subtitles {
   static func convert(_ s: Source, to target: String, job: Job) throws -> [Output] {
     let text = try TextFile.read(s.url)
     let cues = s.format == "ass" ? ass(text) : timed(text, sbv: s.format == "sbv")
-    guard !cues.isEmpty else { throw Failure("\(s.url.lastPathComponent) has no subtitles in it.") }
+    guard !cues.isEmpty else { throw Failure("\(s.name) has no subtitles in it.") }
     let result: String
     switch target {
     case "srt": result = cues.enumerated().map { "\($0 + 1)\n\(stamp($1.start, ",")) --> \(stamp($1.end, ","))\n\($1.text)\n" }.joined(separator: "\n")
@@ -178,7 +178,7 @@ enum TextFile {
       NSString.stringEncoding(for: data, encodingOptions: nil, convertedString: &found, usedLossyConversion: nil)
       text = found as String?
     }
-    guard var text else { throw Failure("\(url.lastPathComponent) isn't readable text.") }
+    guard var text else { throw Failure("\(Source(url).name) isn't text Mold can read.") }
     if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
     return text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
   }

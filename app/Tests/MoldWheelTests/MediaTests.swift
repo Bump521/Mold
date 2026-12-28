@@ -47,8 +47,7 @@ extension EndToEnd {
 
   /// Clicks the slice for `format`, going through its group and "More" as a person would.
   func pick(_ format: Format) throws {
-    let name = format.group.prefix(1).uppercased() + format.group.dropFirst()
-    if model.slices.contains(where: { $0.action == .group(format.group) }) { try click(name) }
+    if let kind = model.slices.first(where: { $0.action == .group(format.group) }) { try click(kind.title) }
     for _ in 0..<5 where !model.slices.contains(where: { $0.action == .format(format) }) { try click("More") }
     try click(format.title)
   }

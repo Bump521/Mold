@@ -98,10 +98,10 @@ enum Documents {
 
   private static func textutil(_ from: (URL, String), to target: String, _ out: URL, _ job: Job, _ s: Source) throws {
     do {
-      // -noload: never fetch pictures or styles a web page links to.
+      // -noload: never fetch images or styles a web page links to.
       try job.run("/usr/bin/textutil", ["-convert", target, "-format", from.1, "-inputencoding", "UTF-8", "-encoding", "UTF-8", "-noload", "-output", out.path, from.0.path])
-    } catch is Job.ToolError { throw Failure("\(s.url.lastPathComponent) couldn't be read.") }
-    guard FileManager.default.fileExists(atPath: out.path) else { throw Failure("\(s.url.lastPathComponent) is damaged or isn't a document Mold can read.") }
+    } catch is Job.ToolError { throw Failure("\(s.name) couldn't be read. It may be damaged.") }
+    guard FileManager.default.fileExists(atPath: out.path) else { throw Failure("\(s.name) is damaged or isn't a document Mold can read.") }
   }
 
   static func html(_ s: Source, _ job: Job) throws -> String {
@@ -112,7 +112,7 @@ enum Documents {
       let paragraphs = try TextFile.read(s.url).components(separatedBy: "\n\n").filter { !$0.isEmpty }
       return page(paragraphs.map { "<p>" + escape($0).replacingOccurrences(of: "\n", with: "<br/>\n") + "</p>" }.joined(separator: "\n"), title: s.stem)
     case "epub": return try readEPUB(s, job)
-    case "docx": return try Docx.html(unzip(s, job), title: s.stem, name: s.url.lastPathComponent)
+    case "docx": return try Docx.html(unzip(s, job), title: s.stem, name: s.name)
     default:
       let out = job.temp("html")
       try textutil(input(s, job), to: "html", out, job, s)
@@ -144,9 +144,9 @@ enum Documents {
   }
 
   private static func openPDF(_ s: Source) throws -> PDFDocument {
-    guard let pdf = PDFDocument(url: s.url) else { throw Failure("\(s.url.lastPathComponent) is damaged or isn't a PDF.") }
-    if pdf.isLocked { throw Failure("\(s.url.lastPathComponent) is password protected.") }
-    guard pdf.pageCount > 0 else { throw Failure("\(s.url.lastPathComponent) has no pages.") }
+    guard let pdf = PDFDocument(url: s.url) else { throw Failure("\(s.name) is damaged or isn't a PDF.") }
+    if pdf.isLocked { throw Failure("\(s.name) is locked with a password. Save a copy without the password, then convert that.") }
+    guard pdf.pageCount > 0 else { throw Failure("\(s.name) has no pages.") }
     return pdf
   }
 
@@ -163,7 +163,7 @@ enum Documents {
         job.progress(Double(i + 1) / Double(pdf.pageCount))
       }
     }
-    guard !all.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure("No text was found in \(s.url.lastPathComponent).") }
+    guard !all.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure("No text was found in \(s.name).") }
     return all
   }
 
@@ -173,7 +173,7 @@ enum Documents {
     let scale = min(dpi / 72, 12000 / max(size.width, size.height, 1))
     let w = max(1, Int(size.width * scale)), h = max(1, Int(size.height * scale))
     guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-    else { throw Failure("A page is too large to draw.") }
+    else { throw Failure("A page in this PDF is too large to convert.") }
     c.setFillColor(CGColor(gray: 1, alpha: 1))
     c.fill(CGRect(x: 0, y: 0, width: w, height: h))
     c.scaleBy(x: scale, y: scale)
@@ -206,7 +206,7 @@ enum Documents {
     let area = paper.insetBy(dx: 60, dy: 60)
     let storage = NSTextStorage(attributedString: text), layout = NSLayoutManager()
     storage.addLayoutManager(layout)
-    guard let pdf = CGContext(url as CFURL, mediaBox: &paper, nil) else { throw Failure("Can't create the PDF.") }
+    guard let pdf = CGContext(url as CFURL, mediaBox: &paper, nil) else { throw Failure("Mold couldn't create the PDF.") }
     var laidOut = 0
     repeat {
       try job.check()
@@ -241,12 +241,12 @@ enum Documents {
       try job.check()
       var part = s.url
       if s.format != "pdf" { part = try Routes.convert([s], to: "pdf", job: job)[0].file }
-      let pdf = try openPDF(Source(part))
+      let pdf = try openPDF(Source(part, madeFrom: s))
       for i in 0..<pdf.pageCount { if let page = pdf.page(at: i) { merged.insert(page, at: merged.pageCount) } }
       job.progress(Double(n + 1) / Double(inputs.count))
     }
     let out = job.temp("pdf")
-    guard merged.write(to: out) else { throw Failure("Can't create the PDF.") }
+    guard merged.write(to: out) else { throw Failure("Mold couldn't create the PDF.") }
     return [Output(file: out, stem: inputs[0].stem + " merged", ext: "pdf")]
   }
 
@@ -260,9 +260,9 @@ enum Documents {
   }
 
   private static func readEPUB(_ s: Source, _ job: Job) throws -> String {
-    let damaged = Failure("\(s.url.lastPathComponent) is damaged or copy protected.")
+    let damaged = Failure("\(s.name) is damaged or isn't an EPUB book.")
     let folder = try unzip(s, job)
-    if FileManager.default.fileExists(atPath: folder.appendingPathComponent("META-INF/rights.xml").path) { throw damaged }
+    if FileManager.default.fileExists(atPath: folder.appendingPathComponent("META-INF/rights.xml").path) { throw Failure("\(s.name) is copy protected, so Mold can't convert it.") }
     guard let container = try? XML.read(folder.appendingPathComponent("META-INF/container.xml")),
       let path = XML.all(container, "rootfile").first?.attribute(forName: "full-path")?.stringValue,
       let package = inside(folder, path), let opf = try? XML.read(package) else { throw damaged }
@@ -292,7 +292,7 @@ enum Documents {
   static func unzip(_ s: Source, _ job: Job) throws -> URL {
     let folder = try job.tempFolder()
     do { try job.run("/usr/bin/bsdtar", ["-x", "-f", s.url.path, "-C", folder.path]) } catch is Job.ToolError {
-      throw Failure("\(s.url.lastPathComponent) is damaged or password protected.")
+      throw Failure("\(s.name) is damaged or locked with a password.")
     }
     return folder
   }
@@ -318,7 +318,7 @@ enum Documents {
     let folder = try unzip(s, job).appendingPathComponent("ppt/slides")
     let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
       .filter { $0.pathExtension == "xml" }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-    guard !files.isEmpty else { throw Failure("\(s.url.lastPathComponent) has no slides Mold can read.") }
+    guard !files.isEmpty else { throw Failure("\(s.name) has no slides Mold can read.") }
     return try files.enumerated().map { n, file in
       let lines = XML.all(try XML.read(file), "p").map { p in XML.all(p, "t").map { $0.stringValue ?? "" }.joined() }.filter { !$0.isEmpty }
       return "## Slide \(n + 1)\n\n" + lines.joined(separator: "\n\n")

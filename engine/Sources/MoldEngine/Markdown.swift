@@ -162,7 +162,7 @@ enum Markdown {
   // MARK: HTML to Markdown
 
   static func fromHTML(_ html: String) throws -> String {
-    guard let doc = try? XMLDocument(data: Data(html.utf8), options: [.documentTidyHTML]), let body = XML.all(doc, "body").first else { throw Failure("This page couldn't be read.") }
+    guard let doc = try? XMLDocument(data: Data(html.utf8), options: [.documentTidyHTML]), let body = XML.all(doc, "body").first else { throw Failure("This document couldn't be read. It may be damaged.") }
     let text = children(body, 0)
     return text.replacingOccurrences(of: "[ \\t]+\n", with: "\n", options: .regularExpression)
       .replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)

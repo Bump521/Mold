@@ -1,7 +1,7 @@
 import Foundation
 
 /// Reads Word files into HTML with real headings, lists, tables, links and
-/// pictures. The system's own importer flattens all of those.
+/// images. The system's own importer flattens all of those.
 enum Docx {
   static func html(_ folder: URL, title: String, name: String) throws -> String {
     let word = folder.appendingPathComponent("word")

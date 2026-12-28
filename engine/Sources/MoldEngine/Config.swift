@@ -21,7 +21,7 @@ enum YAML {
         if !trimmed.isEmpty { lines.append(Line(indent: body.prefix { $0 == " " }.count, text: trimmed, number: n)) }
       }
     }
-    func fail(_ why: String) -> Failure { Failure("YAML line \((at < lines.count ? lines[at].number : raw.count - 1) + 1): \(why)") }
+    func fail(_ why: String) -> Failure { Failure("Check line \((at < lines.count ? lines[at].number : raw.count - 1) + 1): \(why).") }
 
     static func stripComment(_ s: String) -> String {
       var quote: Character?, last: Character = " "
@@ -38,16 +38,16 @@ enum YAML {
     mutating func document() throws -> Value {
       while at < lines.count, lines[at].text.hasPrefix("%") { at += 1 }
       if at < lines.count, lines[at].text == "---" { at += 1 }
-      if lines.dropFirst(at).contains(where: { $0.indent == 0 && ($0.text == "---" || $0.text.hasPrefix("--- ")) }) { throw Failure("files with several YAML documents aren't supported") }
+      if lines.dropFirst(at).contains(where: { $0.indent == 0 && ($0.text == "---" || $0.text.hasPrefix("--- ")) }) { throw Failure("It holds several YAML documents, and Mold can only read one.") }
       if let end = lines.indices.last, lines[end].text == "..." { lines.removeLast() }
       guard at < lines.count else { return .null }
       let v = try block(lines[at].indent, 0)
-      guard at == lines.count else { throw fail("unexpected indentation") }
+      guard at == lines.count else { throw fail("the indentation is wrong") }
       return v
     }
 
     mutating func block(_ indent: Int, _ depth: Int) throws -> Value {
-      guard depth < 200 else { throw fail("nested too deeply") }
+      guard depth < 200 else { throw fail("there are too many levels") }
       let first = lines[at].text
       if first == "-" || first.hasPrefix("- ") { return try list(indent, depth) }
       if try key(first) != nil { return try map(indent, depth) }
@@ -69,14 +69,14 @@ enum YAML {
           out.append(try block(lines[at].indent, depth + 1))
         } else { out.append(try inlineValue(String(rest), parent: indent, depth)) }
       }
-      if at < lines.count, lines[at].indent > indent { throw fail("unexpected indentation") }
+      if at < lines.count, lines[at].indent > indent { throw fail("the indentation is wrong") }
       return .array(out)
     }
 
     mutating func map(_ indent: Int, _ depth: Int) throws -> Value {
       var out: [(String, Value)] = [], seen = Set<String>()
       while at < lines.count, lines[at].indent == indent, let (name, rest) = try key(lines[at].text) {
-        if name == "<<" { throw fail("merge keys (<<) aren't supported") }
+        if name == "<<" { throw fail("Mold can't read merge keys (<<)") }
         guard seen.insert(name).inserted else { throw fail("“\(name)” appears twice") }
         if rest.isEmpty {
           at += 1
@@ -85,17 +85,18 @@ enum YAML {
           else { out.append((name, .null)) }
         } else { out.append((name, try inlineValue(rest, parent: indent, depth))) }
       }
-      if at < lines.count, lines[at].indent > indent { throw fail("unexpected indentation") }
-      if at < lines.count, lines[at].indent == indent { throw fail("expected “key: value”") }
+      if at < lines.count, lines[at].indent > indent { throw fail("the indentation is wrong") }
+      if at < lines.count, lines[at].indent == indent { throw fail("it should look like “name: value”") }
       return .object(out)
     }
 
     /// Splits "key: rest", or returns nil when the text isn't a pair.
     func key(_ s: String) throws -> (String, String)? {
-      if s.hasPrefix("? ") { throw fail("complex keys aren't supported") }
+      if s.hasPrefix("? ") { throw fail("Mold can't read names that start with “?”") }
       if s.hasPrefix("\"") || s.hasPrefix("'") {
         var f = Flow(s)
-        let name = try f.quoted()
+        let name: String
+        do { name = try f.quoted() } catch let mistake as Flow.Mistake { throw fail(mistake.why) } catch { throw fail("a quotation mark is missing") }
         f.space()
         guard f.i < f.c.count, f.c[f.i] == ":", f.i + 1 == f.c.count || f.c[f.i + 1] == " " else { return nil }
         return (name, String(f.c[(f.i + 1)...]).trimmingCharacters(in: .whitespaces))
@@ -108,7 +109,7 @@ enum YAML {
 
     mutating func inlineValue(_ s: String, parent: Int, _ depth: Int) throws -> Value {
       if s.first == "|" || s.first == ">" { return .string(try blockString(s, parent)) }
-      if s.first == "&" || s.first == "*" || s.first == "!" { throw fail("anchors, aliases and tags aren't supported") }
+      if s.first == "&" || s.first == "*" || s.first == "!" { throw fail("Mold can't read anchors, aliases or tags") }
       var text = s
       at += 1
       let flow = "[{\"'".contains(s.first!)
@@ -118,8 +119,11 @@ enum YAML {
           do {
             let v = try f.value(0)
             f.space()
-            guard f.i == f.c.count else { at -= 1; throw fail("unexpected text after the value") }
+            guard f.i == f.c.count else { at -= 1; throw fail("there is extra text after the value") }
             return v
+          } catch let mistake as Flow.Mistake {
+            at -= 1
+            throw fail(mistake.why)
           } catch is Flow.Unfinished {
             guard at < lines.count else { at -= 1; throw fail("a bracket or quote is never closed") }
             text += " " + lines[at].text
@@ -133,7 +137,7 @@ enum YAML {
 
     mutating func blockString(_ header: String, _ parent: Int) throws -> String {
       let folded = header.first == ">", flags = header.dropFirst()
-      guard flags.allSatisfy({ "+-123456789".contains($0) }) else { throw fail("bad block text header") }
+      guard flags.allSatisfy({ "+-123456789".contains($0) }) else { throw fail("the characters after “|” or “>” are wrong") }
       var n = lines[at].number + 1, body: [String] = []
       let explicit = flags.first(where: \.isNumber).map { max(parent, 0) + Int(String($0))! }
       var indent = explicit ?? -1
@@ -165,6 +169,7 @@ enum YAML {
   /// Values on one line: [a, b], {a: 1}, "quoted".
   private struct Flow {
     struct Unfinished: Error {}
+    struct Mistake: Error { let why: String }
     var c: [Character], i = 0
     init(_ s: String) { c = Array(s) }
     mutating func space() { while i < c.count, c[i] == " " { i += 1 } }
@@ -184,7 +189,7 @@ enum YAML {
           guard i < c.count else { break }
           let simple: [Character: Character] = ["n": "\n", "t": "\t", "r": "\r", "0": "\0", "e": "\u{1B}", "b": "\u{8}", "\"": "\"", "\\": "\\", "/": "/", " ": " "]
           if let s = simple[c[i]] { out.append(s) } else if let n = ["x": 2, "u": 4, "U": 8][c[i]], i + n < c.count, let v = UInt32(String(c[(i + 1)...(i + n)]), radix: 16), let u = UnicodeScalar(v) { out.unicodeScalars.append(u); i += n }
-          else { throw Failure("unknown escape \\\(c[i]) in YAML text") }
+          else { throw Mistake(why: "“\\\(c[i])” isn't valid here") }
         } else { out.append(c[i]) }
         i += 1
       }
@@ -192,7 +197,7 @@ enum YAML {
     }
 
     mutating func value(_ depth: Int) throws -> Value {
-      guard depth < 200 else { throw Failure("YAML is nested too deeply") }
+      guard depth < 200 else { throw Mistake(why: "there are too many levels") }
       space()
       guard i < c.count else { throw Unfinished() }
       switch c[i] {
@@ -219,10 +224,10 @@ enum YAML {
           space()
           if i < c.count, c[i] == ":" { i += 1; space(); out.append((name, i < c.count && (c[i] == "," || c[i] == "}") ? .null : try value(depth + 1))) } else { out.append((name, .null)) }
         }
-      case "&", "*", "!": throw Failure("YAML anchors, aliases and tags aren't supported")
+      case "&", "*", "!": throw Mistake(why: "Mold can't read anchors, aliases or tags")
       default:
         let start = i, text = plain(key: false)
-        if i == start { throw Failure("unexpected “\(c[i])” in YAML") }
+        if i == start { throw Mistake(why: "“\(c[i])” isn't valid here") }
         return YAML.scalar(text)
       }
     }
@@ -291,7 +296,7 @@ enum TOML {
   static func parse(_ text: String) throws -> Value {
     let c = Array(text.unicodeScalars)
     var i = 0
-    func fail(_ why: String) -> Failure { Failure("invalid TOML on line \(c.prefix(i).filter { $0 == "\n" }.count + 1) (\(why))") }
+    func fail(_ why: String) -> Failure { Failure("Check line \(c.prefix(i).filter { $0 == "\n" }.count + 1): \(why).") }
     func space(lines: Bool = false) {
       while i < c.count {
         if c[i] == " " || c[i] == "\t" || (lines && c[i] == "\n") { i += 1 }
@@ -325,25 +330,25 @@ enum TOML {
           case "\"", "\\": out.append(c[i])
           case "u", "U":
             let n = c[i] == "u" ? 4 : 8
-            guard i + n < c.count, let v = UInt32(String(String.UnicodeScalarView(c[(i + 1)...(i + n)])), radix: 16), let u = UnicodeScalar(v) else { throw fail("bad escape") }
+            guard i + n < c.count, let v = UInt32(String(String.UnicodeScalarView(c[(i + 1)...(i + n)])), radix: 16), let u = UnicodeScalar(v) else { throw fail("the character after a backslash is wrong") }
             out.append(u); i += n
           case "\n", " ", "\t": while i < c.count, " \t\n".unicodeScalars.contains(c[i]) { i += 1 }; continue
-          default: throw fail("bad escape")
+          default: throw fail("the character after a backslash is wrong")
           }
         } else { out.append(c[i]) }
         i += 1
       }
-      throw fail("unfinished text")
+      throw fail("a quotation mark is missing")
     }
     func path() throws -> [String] {
       var out: [String] = []
       while true {
         space()
-        guard i < c.count else { throw fail("expected a key") }
+        guard i < c.count else { throw fail("a name is missing") }
         if c[i] == "\"" || c[i] == "'" { out.append(try string()) } else {
           let start = i
           while i < c.count, c[i] == "-" || c[i] == "_" || c[i].properties.isAlphabetic || (c[i].value >= 48 && c[i].value <= 57) { i += 1 }
-          guard i > start else { throw fail("expected a key") }
+          guard i > start else { throw fail("a name is missing") }
           out.append(String(String.UnicodeScalarView(c[start..<i])))
         }
         space()
@@ -360,7 +365,7 @@ enum TOML {
     }
     func pair(into node: Node, _ depth: Int) throws {
       let keys = try path()
-      guard i < c.count, c[i] == "=" else { throw fail("expected “=”") }
+      guard i < c.count, c[i] == "=" else { throw fail("an equals sign is missing") }
       i += 1
       let v = try value(depth + 1)
       var n = node
@@ -369,9 +374,9 @@ enum TOML {
       n.keys.append(keys.last!); n.items[keys.last!] = .value(v)
     }
     func value(_ depth: Int) throws -> Value {
-      guard depth < 200 else { throw fail("nested too deeply") }
+      guard depth < 200 else { throw fail("there are too many levels") }
       space()
-      guard i < c.count else { throw fail("missing value") }
+      guard i < c.count else { throw fail("a value is missing") }
       switch c[i] {
       case "\"", "'": return .string(try string())
       case "[":
@@ -379,22 +384,22 @@ enum TOML {
         var out: [Value] = []
         while true {
           space(lines: true)
-          guard i < c.count else { throw fail("unfinished list") }
+          guard i < c.count else { throw fail("a list is never closed") }
           if c[i] == "]" { i += 1; return .array(out) }
           out.append(try value(depth + 1))
           space(lines: true)
-          if i < c.count, c[i] == "," { i += 1 } else if i >= c.count || c[i] != "]" { throw fail("expected “,”") }
+          if i < c.count, c[i] == "," { i += 1 } else if i >= c.count || c[i] != "]" { throw fail("a comma is missing") }
         }
       case "{":
         i += 1
         let node = Node()
         while true {
           space(lines: true)
-          guard i < c.count else { throw fail("unfinished table") }
+          guard i < c.count else { throw fail("a table is never closed") }
           if c[i] == "}" { i += 1; return build(node) }
           try pair(into: node, depth)
           space(lines: true)
-          if i < c.count, c[i] == "," { i += 1 } else if i >= c.count || c[i] != "}" { throw fail("expected “,”") }
+          if i < c.count, c[i] == "," { i += 1 } else if i >= c.count || c[i] != "}" { throw fail("a comma is missing") }
         }
       default:
         let start = i
@@ -409,7 +414,7 @@ enum TOML {
         let number = digits.hasPrefix("+") ? String(digits.dropFirst()) : digits
         if number.range(of: "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$", options: .regularExpression) != nil { return .number(number) }
         if word.range(of: "^[0-9]{4}-[0-9]{2}-[0-9]{2}|^[0-9]{2}:[0-9]{2}|^[+-]?(inf|nan)$", options: .regularExpression) != nil { return .string(word) }
-        throw fail("unexpected “\(word.prefix(20))”")
+        throw fail(word.isEmpty ? "a value is missing" : "“\(word.prefix(20))” isn't valid here")
       }
     }
     func build(_ n: Node) -> Value {
@@ -431,7 +436,7 @@ enum TOML {
         let many = ahead("[[")
         i += many ? 2 : 1
         let keys = try path()
-        guard ahead(many ? "]]" : "]") else { throw fail("expected “]”") }
+        guard ahead(many ? "]]" : "]") else { throw fail("a closing bracket is missing") }
         i += many ? 2 : 1
         var n = root
         for k in keys.dropLast() { n = try child(n, k) }
@@ -451,7 +456,7 @@ enum TOML {
         }
       } else { try pair(into: current, 0) }
       space()
-      guard i >= c.count || c[i] == "\n" else { throw fail("unexpected text at the end of the line") }
+      guard i >= c.count || c[i] == "\n" else { throw fail("there is extra text at the end of the line") }
     }
     return build(root)
   }
@@ -459,7 +464,7 @@ enum TOML {
   static func write(_ v: Value) throws -> String {
     var root = v
     if case .array = v { root = .object([("items", v)]) }
-    guard case .object(let top) = root else { throw Failure("TOML needs named values, and this file holds a single one.") }
+    guard case .object(let top) = root else { throw Failure("TOML needs a name for each value, and this file has none.") }
     func key(_ s: String) -> String { s.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil ? s : JSON.quote(s) }
     func inline(_ v: Value) -> String {
       switch v {

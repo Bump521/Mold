@@ -5,19 +5,30 @@ import MoldWheel
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
   private let wheel = WheelController(model: WheelModel(converter: EngineConverter()))
-  private var statusItem: NSStatusItem?
+  private lazy var watch = ConversionWatch(model: wheel.model)
+  private let notifier = Notifier()
+  private let quitQuestion = QuitQuestion()
+  private lazy var menu = MoldMenu(wheel: wheel)
+  private var menuBarItem: MenuBarItem?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    item.button?.image = Self.ringIcon
-    item.button?.setAccessibilityLabel("Open Mold")
-    item.button?.target = self
-    item.button?.action = #selector(openFromMenuBar)
-    statusItem = item
+    menuBarItem = MenuBarItem(menu: menu.menu)
+    NSApp.mainMenu = MainMenu.make(target: menu)
+
+    watch.onChange = { [weak self] activity in
+      self?.menuBarItem?.show(activity)
+      if activity == .idle || activity == .finishing { self?.quitQuestion.conversionFinished() }
+    }
+    watch.onEnd = { [weak self] in self?.conversionEnded() }
+    watch.start()
+    notifier.onClick = { [weak self] in self?.showResults($0) }
+    notifier.start()
 
     NSApp.servicesProvider = self
-    wheel.start()
-    if !wheel.isVisible, !wheel.isAskingForPermission { wheel.open() }
+    let isQuiet = LoginLaunch.isMarked(in: NSAppleEventManager.shared().currentAppleEvent)
+      || notification.userInfo?[NSApplication.launchUserNotificationUserInfoKey] != nil
+    wheel.start(isQuiet: isQuiet)
+    if !isQuiet, !wheel.isVisible, !wheel.isAskingForPermission { wheel.open() }
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -27,22 +38,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func application(_ application: NSApplication, open urls: [URL]) { wheel.open(with: urls) }
 
-  @objc private func openFromMenuBar() { wheel.toggle() }
-
   /// Finder's right-click menu: Services > Convert with Mold.
   @objc func convertFiles(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
     wheel.open(with: pasteboard.fileURLs)
   }
 
-  private static let ringIcon: NSImage = {
-    let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
-      let ring = NSBezierPath(ovalIn: NSRect(x: 3.75, y: 3.75, width: 10.5, height: 10.5))
-      ring.lineWidth = 4
-      NSColor.black.setStroke()
-      ring.stroke()
-      return true
+  // MARK: After a conversion
+
+  private func conversionEnded() {
+    let model = wheel.model
+    // Someone who stopped it knows already.
+    guard !wheel.isVisible, !model.wasStopped, let notice = ConversionNotice(outputs: model.outputs, failures: model.failures) else { return }
+    notifier.post(notice, files: model.outputs)
+  }
+
+  private func showResults(_ files: [URL]) {
+    if !files.isEmpty {
+      wheel.reveal(files)
+    } else if wheel.model.page == .done, wheel.model.outputs.isEmpty, !wheel.model.failures.isEmpty {
+      wheel.showErrors(wheel.model.failures)
+    } else {
+      wheel.open()
     }
-    image.isTemplate = true
-    return image
-  }()
+  }
+
+  // MARK: Quitting
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard !quitQuestion.isAsking else {
+      quitQuestion.bringToFront()
+      return .terminateCancel
+    }
+    let model = wheel.model
+    guard case .converting = ConversionWatch.activity(of: model) else { return .terminateNow }
+    let isLoggingOut = QuitQuestion.isLoggingOut(NSAppleEventManager.shared().currentAppleEvent)
+    switch quitQuestion.ask(files: model.files, folder: model.folder, isLoggingOut: isLoggingOut) {
+    case .keepConverting: return .terminateCancel
+    case .stop:
+      // Stopped by the person, so there is nothing to tell them.
+      watch.onEnd = {}
+      // Quitting at once would leave the engine's helper running and its unfinished files behind.
+      if case .converting = ConversionWatch.activity(of: model) { model.back() }
+      quit(after: 0.5)
+    case .finished:
+      // Leaves time for the notification.
+      quit(after: WheelMotion.fillDuration + 0.5)
+    }
+    return .terminateLater
+  }
+
+  /// A timer, because it also runs while macOS waits for the answer.
+  private func quit(after delay: TimeInterval) {
+    notifier.isQuitting = true
+    let timer = Timer(timeInterval: delay, repeats: false) { _ in
+      MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+  }
 }
