@@ -53,6 +53,9 @@ public final class WheelModel {
   public private(set) var page: Page = .home
   /// Changes on every page turn, so the view can replay the sweep.
   public private(set) var turn = 0
+  /// Set when the last page turn went back: the slice, on the page now showing, that had opened
+  /// the page just left. The view shrinks that page into it.
+  public private(set) var returnedTo: Int?
   public private(set) var files: [URL] = []
   public private(set) var formats: [Format] = []
   public private(set) var outputs: [URL] = []
@@ -78,6 +81,14 @@ public final class WheelModel {
   @ObservationIgnored private let converter: any Converter
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private var work: Task<Void, Never>?
+  /// The way back: each page passed through, and the slice pressed there.
+  @ObservationIgnored private var trail: [Step] = []
+  /// The slice being pressed while it picks files, so the pages that follow can go back to it.
+  @ObservationIgnored private var opener: Step?
+  /// Changes when a setting read from the host does, because the host can't be observed.
+  private var hostChanges = 0
+
+  private struct Step { let page: Page, index: Int }
   @ObservationIgnored private var lastFormat: (id: String, title: String, combine: Bool)?
 
   public init(converter: any Converter, defaults: UserDefaults = .standard) {
@@ -109,7 +120,7 @@ public final class WheelModel {
     case .settings:
       [
         Slice("Shortcut", "keyboard.fill", .shortcuts),
-        Slice("At login", "power", .toggleLogin, isOn: host?.opensAtLogin ?? false),
+        Slice("At login", "power", .toggleLogin, isOn: opensAtLogin),
         Slice("Quit", "xmark", .quit),
       ]
     case .shortcuts:
@@ -123,6 +134,11 @@ public final class WheelModel {
     case .done:
       doneSlices
     }
+  }
+
+  private var opensAtLogin: Bool {
+    _ = hostChanges
+    return host?.opensAtLogin ?? false
   }
 
   private var doneSlices: [Slice] {
@@ -210,7 +226,10 @@ public final class WheelModel {
   public func prepareToOpen() {
     highlighted = nil
     note = nil
-    if page != .converting, page != .done { go(.home) }
+    if page != .converting, page != .done {
+      trail = []
+      go(.home)
+    }
   }
 
   public func load(_ urls: [URL]) {
@@ -218,7 +237,8 @@ public final class WheelModel {
     guard !urls.isEmpty, page != .converting else { return }
     files = urls
     formats = []
-    failures = []
+    // Files that no slice asked for, such as dropped ones, leave nothing to go back to.
+    trail = opener.map { [$0] } ?? []
     go(.reading)
     let converter = converter
     work?.cancel()
@@ -227,7 +247,7 @@ public final class WheelModel {
       guard !Task.isCancelled else { return }
       formats = found
       if found.isEmpty {
-        go(.home)
+        if !goBack() { go(.home) }
         note = urls.count == 1 ? "Mold can't convert this file" : "These files share no format"
       } else {
         go(.formats(group: nil, offset: 0))
@@ -239,6 +259,8 @@ public final class WheelModel {
     let slices = slices
     guard slices.indices.contains(index), slices[index].isEnabled else { return }
     note = nil
+    opener = Step(page: page, index: index)
+    defer { opener = nil }
     switch slices[index].action {
     case .choose: host?.chooseFiles()
     case .paste:
@@ -251,28 +273,39 @@ public final class WheelModel {
       host?.copy(outputs)
       finish()
     case .saveTo: host?.chooseFolder()
-    case .quality: go(.quality)
-    case .settings: go(.settings)
+    case .quality: enter(.quality, from: index)
+    case .settings: enter(.settings, from: index)
     case .setQuality(let value):
       quality = value
-      go(.home)
-    case .shortcuts: go(.shortcuts)
-    case .setShortcut(let index):
-      host?.shortcutIndex = index
-      go(.settings)
-    case .toggleLogin: host?.opensAtLogin.toggle(); turn += 1
+      goBack()
+    case .shortcuts: enter(.shortcuts, from: index)
+    case .setShortcut(let choice):
+      host?.shortcutIndex = choice
+      goBack()
+    case .toggleLogin:
+      host?.opensAtLogin.toggle()
+      hostChanges += 1
     case .quit: host?.quit()
-    case .group(let name): go(.formats(group: name, offset: 0))
+    case .group(let name): enter(.formats(group: name, offset: 0), from: index)
     case .more:
       if case .formats(let group, let offset) = page {
         let total = group == nil ? entries.count : entries.filter { Self.group(of: $0) == group }.count
         let next = offset + Self.maxSlices - 1
-        go(.formats(group: group, offset: next < total ? next : 0))
+        if next < total {
+          enter(.formats(group: group, offset: next), from: index)
+        } else {
+          // Round to the first page, which goes back to where it did before.
+          let first = Page.formats(group: group, offset: 0)
+          if let at = trail.firstIndex(where: { $0.page == first }) { trail.removeSubrange(at...) }
+          go(first)
+        }
       }
-    case .format(let format): convert(to: format.id, title: format.title, combine: false)
-    case .combine: convert(to: "pdf", title: "one PDF", combine: true)
+    case .format(let format): convert(to: format.id, title: format.title, combine: false, from: index)
+    case .combine: convert(to: "pdf", title: "one PDF", combine: true, from: index)
     case .another: load(files)
-    case .startOver: go(.home)
+    case .startOver:
+      trail = []
+      go(.home)
     }
   }
 
@@ -280,17 +313,16 @@ public final class WheelModel {
   public func back() {
     note = nil
     switch page {
-    case .quality, .settings: go(.home)
-    case .shortcuts: go(.settings)
-    case .formats(.some, _): go(.formats(group: nil, offset: 0))
     case .converting where isFinishing:
       work?.cancel()
       go(.done)
     case .converting:
       work?.cancel()
-      go(.formats(group: nil, offset: 0))
+      goBack()
     case .done: finish()
-    default: host?.dismiss()
+    default:
+      if page == .reading { work?.cancel() }
+      if !goBack() { host?.dismiss() }
     }
   }
 
@@ -310,10 +342,11 @@ public final class WheelModel {
 
   private func finish() {
     host?.dismiss()
+    trail = []
     page = .home
   }
 
-  private func convert(to id: String, title: String, combine: Bool) {
+  private func convert(to id: String, title: String, combine: Bool, from index: Int) {
     lastFormat = (id, title, combine)
     outputs = []
     failures = []
@@ -321,7 +354,9 @@ public final class WheelModel {
     isFinishing = false
     run += 1
     filling = slices
-    go(.converting)
+    // The last results are gone now, so their page is no longer a step back.
+    trail.removeAll { $0.page == .done }
+    enter(.converting, from: index)
     let stream = converter.convert(files, to: id, into: folder, quality: quality, combine: combine)
     let total = combine ? 1 : Double(max(files.count, 1))
     work = Task {
@@ -357,8 +392,23 @@ public final class WheelModel {
     }
   }
 
-  private func go(_ next: Page) {
+  /// Opens a page from the slice that was pressed for it.
+  private func enter(_ next: Page, from index: Int) {
+    trail.append(Step(page: page, index: index))
+    go(next)
+  }
+
+  /// Returns to the page before this one, or does nothing if there is none.
+  @discardableResult
+  private func goBack() -> Bool {
+    guard let step = trail.popLast() else { return false }
+    go(step.page, returningTo: step.index)
+    return true
+  }
+
+  private func go(_ next: Page, returningTo index: Int? = nil) {
     page = next
+    returnedTo = index
     highlighted = nil
     turn += 1
   }

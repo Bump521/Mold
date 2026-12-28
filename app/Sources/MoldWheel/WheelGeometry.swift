@@ -58,6 +58,21 @@ public struct WheelGeometry: Sendable, Equatable {
     return true
   }
 
+  /// A page going back into the slice that opened it. At 0 that slice is the whole circle; it
+  /// shrinks evenly from the far side to its own place at 1, uncovering the other slices.
+  /// Gives what shows of each slice, nil for nothing yet.
+  func returning(to home: Int, progress: Double) -> [(start: Double, sweep: Double)?] {
+    let cover = (Self.turn - width) / 2 * (1 - WheelMotion.clamp(progress))
+    return (0..<count).map { index in
+      let left = start + Double(index) * width
+      guard index != home else { return (left - cover, width + 2 * cover) }
+      // Measured clockwise from the right side of `home`.
+      let from = Double((index - home - 1 + count) % count) * width
+      let low = max(from, cover), high = min(from + width, Self.turn - width - cover)
+      return high - low > 0.02 ? (left + low - from, high - low) : nil
+    }
+  }
+
   /// All slices together.
   var pieces: Path {
     var path = Path()

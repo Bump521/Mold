@@ -48,7 +48,7 @@ public struct WheelView: View {
         .accessibilityLabel("Reading files")
       } else {
         GlassRing(
-          opening: opening, turning: turning, slices: isConverting ? model.filling : model.slices,
+          opening: opening, turning: turning, returnedTo: model.returnedTo, slices: isConverting ? model.filling : model.slices,
           highlighted: model.highlighted, isDropTarget: model.isDropTarget, isBlank: isConverting
         )
         .accessibilityLabel(isConverting ? "Converting" : "")
@@ -127,6 +127,8 @@ struct Piece: Shape {
 struct GlassRing: View, @preconcurrency Animatable {
   var opening: Double
   var turning: Double
+  /// The slice this page turn shrinks into, or nil when it sweeps in a new page.
+  var returnedTo: Int?
   var slices: [Slice]
   var highlighted: Int?
   var isDropTarget: Bool
@@ -144,12 +146,25 @@ struct GlassRing: View, @preconcurrency Animatable {
     let opened = WheelMotion.sweep(opening) * WheelGeometry.turn
     let labels = LabelFit.page(slices)
     let sweep = min(opened, WheelMotion.sweep(turning) * WheelGeometry.turn)
+    let home = turning < 1 ? returnedTo.flatMap { slices.indices.contains($0) ? $0 : nil } : nil
+    let returning = home.map { geometry.returning(to: $0, progress: WheelMotion.sweep(turning)) }
     // Spacing 0: neighbours stay separate buttons instead of melting together.
     GlassEffectContainer(spacing: 0) {
       ZStack {
         ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
           let passed = sweep - Double(index) * geometry.width
-          if opening > 0.001, passed > 0.02 {
+          if let home, let returning, opening > 0.001 {
+            if let part = returning[index] {
+              GlassSlice(
+                slice: slice, label: labels.layouts[index],
+                isHot: highlighted == index && slice.isEnabled && index != home, isDropTarget: isDropTarget, isBlank: isBlank,
+                start: part.start, sweep: part.sweep,
+                center: WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius), scale: scale,
+                shown: index == home ? WheelMotion.clamp((turning - 0.6) / 0.4) : WheelMotion.clamp((part.sweep / geometry.width - 0.45) / 0.55)
+              )
+              .equatable()
+            }
+          } else if opening > 0.001, passed > 0.02 {
             GlassSlice(
               slice: slice, label: labels.layouts[index],
               isHot: highlighted == index && slice.isEnabled, isDropTarget: isDropTarget, isBlank: isBlank,
@@ -161,7 +176,7 @@ struct GlassRing: View, @preconcurrency Animatable {
           }
         }
         // While a page turns, the rest of the circle stays whole.
-        if turning < 1, opened - sweep > 0.02 {
+        if home == nil, turning < 1, opened - sweep > 0.02 {
           Color.clear
             .frame(width: WheelView.side, height: WheelView.side)
             .glassEffect(.regular, in: Piece(start: geometry.start + sweep, sweep: opened - sweep, scale: scale))
