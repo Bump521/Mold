@@ -43,11 +43,8 @@ import Testing
     let fit = LabelFit.page(slices), geometry = WheelGeometry(count: slices.count)
     #expect(fit.size >= size, "\(fit.texts)")
     for (index, layout) in fit.layouts.enumerated() {
-      let center = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
       #expect(layout.lines.allSatisfy { $0.size == ($0.isDetail ? max(fit.size - 3, 10) : fit.size) })
-      #expect(
-        layout.boxes.allSatisfy { geometry.contains($0.offsetBy(dx: center.x, dy: center.y), in: index, margin: LabelFit.margin) },
-        "\(slices[index].title)")
+      #expect(layout.fits(in: index, of: geometry), "\(slices[index].title)")
     }
   }
 
@@ -195,6 +192,7 @@ import Testing
     let usual = LabelFit.page(Self.home(folder: "Downloads"))
     #expect(usual.layouts[4].lines.map(\.text) == ["Save To…", "Downloads"])
     #expect(usual.layouts[2].lines.map(\.text) == ["Quality", "Balanced"])
+    #expect(LabelFit.page(Self.home(folder: "Documents")).layouts[4].lines.map(\.text) == ["Save To…", "Documents"])
     for folder in ["Client invoices and receipts, 2026", "WWWWWWWWWWWWWWWW", String(repeating: "long ", count: 60), "写真とビデオのフォルダ", "A", ""] {
       let slices = Self.home(folder: folder), fit = LabelFit.page(slices)
       Self.expectFit(slices)

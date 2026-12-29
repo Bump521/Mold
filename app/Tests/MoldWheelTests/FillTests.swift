@@ -192,7 +192,8 @@ final class ScriptedConverter: Converter, @unchecked Sendable {
     }
     var open = count == 1 ? 0 : points.count
     for step in 0...100 {
-      let path = geometry.joined(Double(step) / 100)
+      // On macOS 26, SwiftUI's own `contains` is wrong level with the ring's centre.
+      let path = geometry.joined(Double(step) / 100).cgPath
       let left = points.count { !path.contains($0) }
       #expect(left <= open, "step \(step)")
       #expect((0..<count).allSatisfy { path.contains(WheelGeometry.point(angle: geometry.mid($0), radius: 105)) })

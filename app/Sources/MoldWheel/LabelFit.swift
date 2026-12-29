@@ -8,6 +8,8 @@ struct LabelFit: Equatable {
   static let sizes: [CGFloat] = [14, 13, 12, 11, 10]
   /// The least space between the text and any edge of its slice.
   static let margin: CGFloat = 6
+  /// The second line may come a little closer. macOS 26 draws icons taller, which cut "Downloads" short.
+  static let detailMargin: CGFloat = 5
   /// Between the bottom of what is visible of an icon and the top of the letters.
   static let symbolGap: CGFloat = 7
 
@@ -146,11 +148,7 @@ struct LabelFit: Equatable {
   }
 
   static func fits(_ text: String, size: CGFloat, symbol: String? = nil, detail: String? = nil, index: Int, count: Int) -> Bool {
-    let geometry = WheelGeometry(count: count)
-    let center = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
-    return LabelLayout(text, size: size, symbol: symbol, detail: detail).boxes.allSatisfy {
-      geometry.contains($0.offsetBy(dx: center.x, dy: center.y), in: index, margin: margin)
-    }
+    LabelLayout(text, size: size, symbol: symbol, detail: detail).fits(in: index, of: WheelGeometry(count: count))
   }
 }
 
@@ -210,6 +208,17 @@ struct LabelLayout: Equatable {
     for detail in details {
       add(detail, Self.font(detailSize, .medium), detailSize, baseline, isDetail: true)
       baseline += detailLine
+    }
+  }
+
+  /// Whether everything visible keeps its distance from the edges of a slice.
+  func fits(in index: Int, of geometry: WheelGeometry) -> Bool {
+    let center = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
+    // The second line's boxes come last.
+    let firstDetail = boxes.count - lines.count(where: \.isDetail)
+    return boxes.enumerated().allSatisfy { place, box in
+      geometry.contains(
+        box.offsetBy(dx: center.x, dy: center.y), in: index, margin: place < firstDetail ? LabelFit.margin : LabelFit.detailMargin)
     }
   }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The folder under Save To… is no longer cut to "Downloa…" on macOS 26
+
 ## 0.2
 
 - While a file converts, the wheel is one whole ring that fills with green. It pops and throws a few sparks when everything is saved
