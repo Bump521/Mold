@@ -202,8 +202,8 @@ let photo = URL(filePath: "/tmp/Harbor at dusk.heic")
     #expect(host.text == "Harbor at dusk.heic\nBroken file" && m.caption == "Copied")
     m.back()
     #expect(m.page == .done && m.returnedTo == 2)
-    m.load([photo, photo])
-    await settle { m.slices.count == 3 }
+    m.load([photo, URL(filePath: "/tmp/b.heic")])
+    await settle { m.slices.count == 2 && m.page != .done }
     m.press(1)
     await settle { m.page == .done }
     #expect(m.caption == "2 files failed")

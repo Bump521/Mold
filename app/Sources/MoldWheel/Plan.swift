@@ -1,0 +1,197 @@
+import Foundation
+
+/// What becomes of each of the files: the choices made, and the files still to choose for.
+/// A value, so every step of the way back can keep the plan as it was there.
+struct Plan: Equatable, Sendable {
+  struct Choice: Equatable, Sendable {
+    /// Places in `Plan.files`.
+    let files: [Int]
+    /// nil leaves the files out.
+    let format: Format?
+    /// All of them go into one PDF.
+    let combine: Bool
+    /// The file's name, or how many there are of what.
+    let name: String
+  }
+
+  /// Files that are chosen for together, for as long as Apply to All is on.
+  private struct Batch: Equatable, Sendable {
+    var files: [Int]
+    /// How many there were before some got a choice of their own.
+    let size: Int
+
+    init(_ files: [Int]) {
+      self.files = files
+      size = files.count
+    }
+  }
+
+  /// The files that can become something, in the order they came.
+  let files: [URL]
+  /// The others.
+  let refused: [URL]
+  private(set) var choices: [Choice] = []
+  /// The next format is for the whole batch.
+  private(set) var isForAll = true
+  /// The place of the choice being changed, if one is.
+  private(set) var reopened: Int?
+
+  /// Thousands of files are of only a few sorts, so what they can become is compared once for each sort.
+  private let sorts: [FileInfo]
+  /// The sort of each file.
+  private let sort: [Int]
+  /// Still to choose for, the first one now.
+  private var batches: [Batch] = []
+  /// Where the next choice goes, so that one that is made again keeps its place.
+  private var place = 0
+
+  // The wheel reads these on every mouse move, so they are worked out when the plan changes.
+
+  /// The files the next format is for. Empty when everything is decided.
+  private(set) var current: [Int] = []
+  /// What all of those can become, in the order of the first one.
+  private(set) var formats: [Format] = []
+  /// They are of several kinds.
+  private(set) var isMixed = false
+  /// What to call them.
+  private(set) var caption = ""
+
+  init(files all: [URL] = [], infos: [FileInfo] = []) {
+    var files: [URL] = [], refused: [URL] = [], sorts: [FileInfo] = [], sort: [Int] = [], known: [FileInfo: Int] = [:]
+    for (file, info) in zip(all, infos) {
+      guard !info.formats.isEmpty else {
+        refused.append(file)
+        continue
+      }
+      if known[info] == nil {
+        known[info] = sorts.count
+        sorts.append(info)
+      }
+      files.append(file)
+      sort.append(known[info]!)
+    }
+    (self.files, self.refused, self.sorts, self.sort) = (files, refused, sorts, sort)
+    if !files.isEmpty { batches = split(Array(files.indices)).map(Batch.init) }
+    update()
+  }
+
+  /// All files together if they share a format, else each kind by itself, else the files that can become the same.
+  private func split(_ all: [Int]) -> [[Int]] {
+    guard shared(by: all).isEmpty else { return [all] }
+    return parts(of: all) { sorts[$0].kind }.flatMap { shared(by: $0).isEmpty ? parts(of: $0) { $0 } : [$0] }
+  }
+
+  /// `all` divided by something about their sort, in the order each part first shows up.
+  private func parts<Key: Hashable>(of all: [Int], by key: (Int) -> Key) -> [[Int]] {
+    var order: [Key] = [], parts: [Key: [Int]] = [:]
+    for file in all {
+      let key = key(sort[file])
+      if parts[key] == nil { order.append(key) }
+      parts[key, default: []].append(file)
+    }
+    return order.map { parts[$0]! }
+  }
+
+  private func shared(by all: [Int]) -> [Format] {
+    guard let first = all.first else { return [] }
+    return Set(all.map { sort[$0] }).reduce(sorts[sort[first]].formats) { left, next in
+      next == sort[first] ? left : left.filter(sorts[next].formats.contains)
+    }
+  }
+
+  // MARK: Questions
+
+  var isDecided: Bool { batches.isEmpty }
+  /// There is more than one file left in the batch, so Apply to All makes a difference.
+  var isBatch: Bool { (batches.first?.files.count ?? 0) > 1 }
+  /// The next choice leaves other files as they are.
+  var isPartial: Bool { current.count < files.count }
+  /// One format for everything: nothing to review.
+  var isSimple: Bool { choices.count == 1 && choices[0].format != nil }
+  /// Where the one file being chosen for stands among all of them, from 0.
+  var position: Int? { current.count == 1 && files.count > 1 ? current[0] : nil }
+
+  var picks: [Pick] {
+    choices.compactMap { choice in
+      choice.format.map { Pick(files: choice.files.map { files[$0] }, format: $0, combine: choice.combine) }
+    }
+  }
+
+  /// The files behind each result, the way the engine puts them together: see "Several files at once" in its contract.
+  var results: [[URL]] {
+    choices.flatMap { choice -> [[URL]] in
+      guard let format = choice.format else { return [] }
+      let single = { (files: [Int]) in files.map { [self.files[$0]] } }
+      if choice.combine { return [choice.files.map { files[$0] }] }
+      guard format.group == "archive" else { return single(choice.files) }
+      // Files go into one archive together, but an archive is packed again by itself.
+      let loose = choice.files.filter { sorts[sort[$0]].kind != "archive" }.map { files[$0] }
+      return (loose.isEmpty ? [] : [loose]) + single(choice.files.filter { sorts[sort[$0]].kind == "archive" })
+    }
+  }
+
+  /// What is about to be converted, and to what.
+  var summary: (files: String, target: String) {
+    let kept = choices.filter { $0.format != nil }, all = kept.flatMap(\.files)
+    let formats = Set(kept.compactMap(\.format))
+    let title = kept.count == 1 && kept[0].combine ? "one PDF" : formats.first?.title ?? ""
+    return (
+      all.count == 1 ? files[all[0]].lastPathComponent : "\(all.count) files",
+      formats.count > 1 ? "\(formats.count) formats" : title
+    )
+  }
+
+  private func name(of all: [Int]) -> String {
+    guard !all.isEmpty else { return "" }
+    if all.count == 1 { return files[all[0]].lastPathComponent }
+    let kinds = Set(all.map { sorts[sort[$0]].kind })
+    guard all.count < files.count, kinds.count == 1, let kind = kinds.first else { return "\(all.count) files" }
+    return switch kind {
+    case "folder": "\(all.count) folders"
+    case "": "\(all.count) other files"
+    case "model": "\(all.count) 3D files"
+    default: "\(all.count) \(kind) files"
+    }
+  }
+
+  // MARK: Changes
+
+  /// Decides for the current files, and moves on to the next ones. No format leaves them out.
+  mutating func choose(_ format: Format?, combine: Bool = false) {
+    guard !current.isEmpty else { return }
+    choices.insert(Choice(files: current, format: format, combine: combine, name: name(of: current)), at: place)
+    place += 1
+    batches[0].files.removeFirst(current.count)
+    if batches[0].files.isEmpty { batches.removeFirst() }
+    update()
+  }
+
+  mutating func splitByKind() {
+    guard let batch = batches.first else { return }
+    batches.replaceSubrange(0...0, with: parts(of: batch.files) { sorts[$0].kind }.map(Batch.init))
+    update()
+  }
+
+  /// Takes back a choice, to make it again. Only when everything is decided.
+  mutating func reopen(_ index: Int) {
+    let choice = choices.remove(at: index)
+    batches = [Batch(choice.files)]
+    (place, reopened) = (index, index)
+    if choice.files.count > 1 { isForAll = true }
+    update()
+  }
+
+  mutating func toggleForAll() {
+    isForAll.toggle()
+    update()
+  }
+
+  private mutating func update() {
+    let batch = batches.first
+    current = batch.map { isForAll ? $0.files : [$0.files[0]] } ?? []
+    formats = shared(by: current)
+    isMixed = Set(current.map { sorts[sort[$0]].kind }).count > 1
+    let isStarted = batch.map { $0.files.count < $0.size } ?? false
+    caption = isStarted && current.count > 1 ? "\(current.count) files left" : name(of: current)
+  }
+}

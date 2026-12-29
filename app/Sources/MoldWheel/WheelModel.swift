@@ -40,14 +40,17 @@ public struct Slice: Identifiable, Equatable, Sendable {
 public struct Failure: Equatable, Sendable {
   public let file: URL
   public let message: String
+  /// It was to become one archive or PDF with others. The message names the file to blame, which may not be this one.
+  public let isShared: Bool
 
-  public init(file: URL, message: String) {
+  public init(file: URL, message: String, isShared: Bool = false) {
     self.file = file
     self.message = message
+    self.isShared = isShared
   }
 
-  /// The message, with the file's name if it doesn't say that already.
-  var reason: String { message.contains(file.lastPathComponent) ? message : "\(file.lastPathComponent): \(message)" }
+  /// The message, with the file's name if it needs that.
+  var reason: String { isShared || message.contains(file.lastPathComponent) ? message : "\(file.lastPathComponent): \(message)" }
 }
 
 /// System work the wheel asks its host to do.
@@ -98,11 +101,14 @@ public final class WheelModel {
   public private(set) var page: Page = .home
   /// Changes on every page turn, so the view can replay the sweep.
   public private(set) var turn = 0
-  /// Set when the last page turn went back: the slice, on the page now showing, that had opened
-  /// the page just left. The view shrinks that page into it.
+  /// Set when the last page turn went back, or returned to the review with a choice that was changed: the
+  /// slice, on the page now showing, that had opened the page just left. The view shrinks that page into it.
   public private(set) var returnedTo: Int?
   public private(set) var files: [URL] = []
-  public private(set) var formats: [Format] = []
+  /// What the files being chosen for can become.
+  public var formats: [Format] { plan.formats }
+  /// Which file becomes what.
+  private var plan = Plan()
   /// What the conversion on show has saved, growing as each file is done.
   public private(set) var outputs: [URL] = []
   public private(set) var failures: [Failure] = []
@@ -152,16 +158,16 @@ public final class WheelModel {
   @ObservationIgnored private let converter: any Converter
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private var work: Task<Void, Never>?
-  /// The way back: each page passed through, and the slice pressed there.
+  /// The way back: each page passed through, the slice pressed there, and what was decided by then.
   private var trail: [Step] = []
   /// The slice being pressed while it picks files, so the pages that follow can go back to it.
   @ObservationIgnored private var opener: Step?
 
-  private struct Step { let page: Page, index: Int }
-  /// The name of the format being converted to.
-  @ObservationIgnored private var target = ""
-  /// The files the results on show were made from, how many of them were saved, and the name of the folder.
-  @ObservationIgnored private var converted: (files: [URL], saved: Int, folder: String) = ([], 0, "")
+  private struct Step { let page: Page, index: Int, plan: Plan }
+  /// What is being converted, such as "5 files", and to what.
+  @ObservationIgnored private var job = (files: "", target: "")
+  /// The files the results on show were made from, how many results were saved of how many, and the name of the folder.
+  @ObservationIgnored private var converted: (files: [URL], saved: Int, total: Int, folder: String) = ([], 0, 0, "")
 
   public init(converter: any Converter, defaults: UserDefaults = .standard) {
     self.converter = converter
@@ -204,8 +210,8 @@ public final class WheelModel {
       Shortcut.all.map { Slice($0.name, nil, .setShortcut($0), isOn: $0 == settings.shortcut) }
     case .errors(let offset):
       errorSlices(offset: offset)
-    case .review:
-      []
+    case .review(let offset):
+      reviewSlices(offset: offset)
     case .reading, .converting:
       []
     case .formats(let group, let offset):
@@ -232,7 +238,7 @@ public final class WheelModel {
 
   /// A slice for each file that failed. Pointing at one shows the reason under the wheel.
   private func errorSlices(offset: Int) -> [Slice] {
-    let names = failures.map {
+    let names = failures.lazy.map {
       var slice = Slice($0.file.lastPathComponent, nil, .error($0))
       slice.isName = true
       return slice
@@ -240,9 +246,31 @@ public final class WheelModel {
     return paged(names, then: [Slice("Copy List", nil, .copyErrors)], offset: offset) { .errors(offset: $0) }
   }
 
+  /// A slice for each choice. Pressing one opens its formats again.
+  private func reviewSlices(offset: Int) -> [Slice] {
+    let choices = plan.choices
+    var convert = Slice("Convert", nil, .convertAll, isEnabled: choices.contains { $0.format != nil })
+    convert.isMain = true
+    let list = choices.indices.lazy.map { index in
+      let choice = choices[index]
+      var slice = Slice(choice.name, nil, .choice(index), detail: choice.combine ? "One PDF" : choice.format?.title ?? "Skipped")
+      slice.isName = choice.files.count == 1
+      return slice
+    }
+    return paged(list, after: [convert], offset: offset) { .review(offset: $0) }
+  }
+
+  /// The review page that a choice is on when there are `count`, and its slice there.
+  private static func reviewPlace(of choice: Int, in count: Int) -> (page: Page, index: Int) {
+    var shown = range(from: 0, of: count, besides: 1)
+    while !shown.contains(choice), shown.upperBound < count { shown = range(from: shown.upperBound, of: count, besides: 1) }
+    let isFirst = shown.lowerBound == 0
+    return (.review(offset: shown.lowerBound), choice - shown.lowerBound + (isFirst ? 1 : 0))
+  }
+
   private var entries: [Slice] {
     var list = formats.map { Slice($0.title, nil, .format($0)) }
-    if files.count > 1, let pdf = formats.firstIndex(where: { $0.id == "pdf" }) {
+    if plan.current.count > 1, let pdf = formats.firstIndex(where: { $0.id == "pdf" }) {
       list.insert(Slice("One PDF", nil, .combine), at: pdf + 1)
     }
     return list
@@ -254,7 +282,9 @@ public final class WheelModel {
     let all = entries
     let page = { Page.formats(group: group, offset: $0) }
     if let group { return paged(all.filter { Self.group(of: $0) == group }, offset: offset, page: page) }
-    guard all.count > Self.maxSlices else { return all }
+    let byKind = plan.isMixed ? [Slice("By Kind", nil, .byKind)] : []
+    let skip = plan.isPartial ? [Slice("Skip", nil, .skip)] : []
+    guard byKind.count + all.count + skip.count > Self.maxSlices else { return byKind + all + skip }
     var kinds: [String] = []
     for name in all.compactMap(Self.group(of:)) where !kinds.contains(name) { kinds.append(name) }
     // The engine lists a file's own kind first.
@@ -264,19 +294,32 @@ public final class WheelModel {
       return members.count == 1 ? members[0] : Slice(Self.groupTitle(name), nil, .group(name))
     }
     // With too many kinds to stand beside a format and More, they are paged like the formats.
-    guard others.count < Self.maxSlices - 1 else { return paged(own + others, offset: offset, page: page) }
-    return paged(own, then: others, offset: offset, page: page)
+    guard byKind.count + others.count + skip.count < Self.maxSlices - 1 else {
+      return paged(own + others, after: byKind, then: skip, offset: offset, page: page)
+    }
+    return paged(own, after: byKind, then: others + skip, offset: offset, page: page)
   }
 
-  /// A page of `list`, with a last slice that opens the next page. The slices in `others` are on the first page only.
-  private func paged(_ list: [Slice], then others: [Slice] = [], offset: Int, page: (Int) -> Page) -> [Slice] {
-    guard list.count + others.count > Self.maxSlices else { return list + others }
-    let room = Self.maxSlices - 1, first = room - others.count, rest = list.count - first
+  /// A page of `list`, with a last slice that opens the next page. The slices in `leading` and `others` are on
+  /// the first page only. From a lazy `list`, only the slices of this page are made, however long it is.
+  private func paged(
+    _ list: some RandomAccessCollection<Slice>, after leading: [Slice] = [], then others: [Slice] = [],
+    offset: Int, page: (Int) -> Page
+  ) -> [Slice] {
+    let shown = Self.range(from: offset, of: list.count, besides: leading.count + others.count)
+    let slices = Array(list.dropFirst(shown.lowerBound).prefix(shown.count))
+    if shown.count == list.count { return leading + slices + others }
+    let more = Slice("More", nil, .more(page(shown.upperBound < list.count ? shown.upperBound : 0)))
+    return (offset == 0 ? leading + slices + others : slices) + [more]
+  }
+
+  /// Which of `count` slices are on the page that starts at `offset`, when `extras` more stand on the first page.
+  private static func range(from offset: Int, of count: Int, besides extras: Int) -> Range<Int> {
+    guard count + extras > maxSlices else { return 0..<count }
+    let room = maxSlices - 1, first = room - extras, rest = count - first
     // The later pages share what is left evenly, so none has a single format.
     let pages = (rest + room - 1) / room
-    let end = offset + (offset == 0 ? first : (rest + pages - 1) / pages)
-    let more = Slice("More", nil, .more(page(end < list.count ? end : 0)))
-    return list.dropFirst(offset).prefix(end - offset) + (offset == 0 ? others : []) + [more]
+    return min(offset, count)..<min(offset + (offset == 0 ? first : (rest + pages - 1) / pages), count)
   }
 
   private static func group(of slice: Slice) -> String? {
@@ -298,12 +341,12 @@ public final class WheelModel {
     case .quality: "Quality"
     case .settings: "Settings"
     case .shortcuts: "Shortcut"
-    case .reading: "Reading \(subject)"
-    case .formats(nil, let offset): offset == 0 ? "Formats for \(subject)" : "More formats for \(subject)"
+    case .reading: "Reading \(selection)"
+    case .formats(nil, let offset): offset == 0 ? "Formats for \(plan.caption)" : "More formats for \(plan.caption)"
     case .formats(let group?, let offset):
       offset == 0 ? "\(Self.groupTitle(group)) formats" : "More \(group == "model" ? "3D" : group) formats"
-    case .converting: "Converting \(subject) to \(target)"
-    case .review: "Review"
+    case .converting: "Converting \(job.files) to \(job.target)"
+    case .review(let offset): offset == 0 ? "Review" : "More choices"
     case .done: "Results"
     case .errors(let offset): offset == 0 ? "Errors" : "More errors"
     }
@@ -328,8 +371,9 @@ public final class WheelModel {
     case .settings: return settings.loginNotice
     case .shortcuts: return settings.shortcutNotice
     case .errors: return reason
-    case .reading, .formats: return subject
-    case .converting: return "\(subject) to \(target)"
+    case .reading: return selection
+    case .formats: return plan.caption
+    case .converting: return "\(job.files) to \(job.target)"
     case .done: return result
     }
   }
@@ -337,23 +381,32 @@ public final class WheelModel {
   /// Whether the next format is for all the files that are left, or nil where there is no such question:
   /// then no checkbox shows under the wheel.
   public var appliesToAll: Bool? {
-    guard case .formats = page, files.count > 1 else { return nil }
-    return isForAll
+    guard case .formats = page, plan.isBatch else { return nil }
+    return plan.isForAll
   }
-  private var isForAll = true
 
-  /// A click on the checkbox.
+  /// A click on the checkbox. It is no step to go back to.
   public func toggleAppliesToAll() {
     guard appliesToAll != nil else { return }
-    isForAll.toggle()
+    note = nil
+    let before = slices, first = Page.formats(group: nil, offset: 0), wasOnCheck = isCheckHighlighted
+    plan.toggleForAll()
+    guard page != first || slices != before else { return }
+    // Other formats: they start at their first page, which goes back to where it did before.
+    if page != first, let at = trail.lastIndex(where: { $0.page == first }) { trail.removeSubrange(at...) }
+    go(first)
+    isCheckHighlighted = wasOnCheck
   }
 
-  /// Which file the page is about, such as "2 of 5", or nil when it is about all of them.
-  public var position: String? { appliesToAll == false ? "1 of \(files.count)" : nil }
+  /// Which file the page is about, such as "2 of 5", or nil when it is about several or the only one.
+  public var position: String? {
+    guard case .formats = page, let position = plan.position else { return nil }
+    return "\(position + 1) of \(plan.files.count)"
+  }
 
   private var result: String {
     let failed = failures.isEmpty ? "" : ", \(failures.count) failed"
-    if wasStopped { return "\(converted.saved) of \(converted.files.count) saved\(failed)" }
+    if wasStopped { return "\(converted.saved) of \(converted.total) saved\(failed)" }
     if outputs.isEmpty {
       if failures.count > 1 { return "\(failures.count) files failed" }
       return failures.first?.message ?? "Nothing was converted"
@@ -375,7 +428,7 @@ public final class WheelModel {
     return failure
   }
 
-  private var subject: String {
+  private var selection: String {
     files.count == 1 ? files[0].lastPathComponent : "\(files.count) files"
   }
 
@@ -401,35 +454,38 @@ public final class WheelModel {
   }
 
   public func load(_ urls: [URL]) {
-    let urls = urls.filter(\.isFileURL)
+    // A file can be dropped or copied twice, and is still one file.
+    var seen: Set<URL> = []
+    let urls = urls.filter { $0.isFileURL && seen.insert($0).inserted }
     guard !urls.isEmpty, page != .converting else { return }
     let hadResults = page == .done || trail.contains { $0.page == .done }
     files = urls
-    formats = []
+    plan = Plan()
     // Files that no slice asked for, such as dropped ones, leave nothing to go back to.
     trail = opener.map { [$0] } ?? []
     go(.reading)
     let converter = converter
     work?.cancel()
     work = Task {
-      let infos = await Task.detached(priority: .userInitiated) { converter.inspect(urls) }.value
-      let found = infos.dropFirst().reduce(infos.first?.formats ?? []) { all, next in all.filter(next.formats.contains) }
+      let found = await Task.detached(priority: .userInitiated) { Plan(files: urls, infos: converter.inspect(urls)) }.value
       guard !Task.isCancelled else { return }
-      formats = found
-      if found.isEmpty {
+      if found.files.isEmpty {
         if !goBack() { go(hadResults ? .done : .home) }
-        note = urls.count == 1 ? "Mold can't convert this file" : "These files share no format"
+        note = urls.count == 1 ? Self.refusal : "Mold can't convert these files"
       } else {
+        plan = found
         go(.formats(group: nil, offset: 0))
       }
     }
   }
 
+  private static let refusal = "Mold can't convert this file"
+
   public func press(_ index: Int) {
     let slices = slices
     guard slices.indices.contains(index), slices[index].isEnabled else { return }
     note = nil
-    opener = Step(page: page, index: index)
+    opener = Step(page: page, index: index, plan: plan)
     defer { opener = nil }
     switch slices[index].action {
     case .choose: host?.chooseFiles()
@@ -466,19 +522,28 @@ public final class WheelModel {
     // Keeps the reason when the pointer moves on.
     case .error(let failure): note = failure.reason
     case .copyErrors:
-      host?.copy(failures.map { "\($0.file.lastPathComponent)\n\($0.message)" }.joined(separator: "\n\n"))
+      host?.copy(failures.map { $0.isShared ? $0.message : "\($0.file.lastPathComponent)\n\($0.message)" }.joined(separator: "\n\n"))
       note = "Copied"
     case .more(let next):
       // Round to the first page, which goes back to where it did before.
-      if let at = trail.firstIndex(where: { $0.page == next }) {
+      if let at = trail.lastIndex(where: { $0.page == next && $0.plan == plan }) {
         trail.removeSubrange(at...)
         go(next)
       } else {
         enter(next, from: index)
       }
-    case .format(let format): convert(to: format, title: format.title, combine: false, from: index)
-    case .combine: convert(to: formats.first { $0.id == "pdf" }!, title: "one PDF", combine: true, from: index)
-    case .byKind, .skip, .choice, .convertAll: break
+    case .format(let format): choose(format, from: index)
+    case .combine: choose(formats.first { $0.id == "pdf" }, combine: true, from: index)
+    case .skip: choose(nil, from: index)
+    case .byKind:
+      var next = plan
+      next.splitByKind()
+      enter(.formats(group: nil, offset: 0), from: index, with: next)
+    case .choice(let choice):
+      var next = plan
+      next.reopen(choice)
+      enter(.formats(group: nil, offset: 0), from: index, with: next)
+    case .convertAll: convert(plan, from: index)
     case .another: load(converted.files)
     case .startOver:
       trail = []
@@ -551,11 +616,29 @@ public final class WheelModel {
     page = .home
   }
 
-  private func convert(to format: Format, title: String, combine: Bool, from index: Int) {
-    target = title
+  /// The one way from a picked format into the plan, and on to the next question. No format leaves the files out.
+  private func choose(_ format: Format?, combine: Bool = false, from index: Int) {
+    var next = plan
+    next.choose(format, combine: combine)
+    if !next.isDecided {
+      enter(.formats(group: nil, offset: 0), from: index, with: next)
+    } else if let choice = next.reopened {
+      // Back into the slice that opened it. If it was split, that is where its first part stands.
+      let place = Self.reviewPlace(of: choice, in: next.choices.count)
+      enter(place.page, from: index, with: next, returningTo: place.index)
+    } else if next.isSimple {
+      convert(next, from: index)
+    } else {
+      enter(.review(offset: 0), from: index, with: next)
+    }
+  }
+
+  /// `decided` may be further than `plan`, which stays as it is on the page to come back to.
+  private func convert(_ decided: Plan, from index: Int) {
+    job = decided.summary
     let earlier = (outputs, failures, wasStopped)
     outputs = []
-    failures = []
+    failures = decided.refused.map { Failure(file: $0, message: Self.refusal) }
     wasStopped = false
     progress = nil
     isFinishing = false
@@ -563,29 +646,20 @@ public final class WheelModel {
     filling = slices
     enter(.converting, from: index)
     let files = files, folderName = folderName
-    let stream = converter.convert([Pick(files: files, format: format, combine: combine)], into: folder, quality: quality)
-    let total = combine ? 1 : max(files.count, 1)
+    let stream = converter.convert(decided.picks, into: folder, quality: quality)
+    var tally = Tally(decided.results)
     work = Task {
-      var fractions: [URL: Double] = [:]
-      var saved = 0
       // Stopping ends the stream, but what was saved just before that still arrives.
       for await event in stream {
+        tally.hear(event)
         switch event {
-        case .progress(let source, let fraction): fractions[source] = fraction
-        case .finished(let source, let urls):
-          fractions[source] = 1
-          saved += 1
-          outputs += urls
-        case .failed(let source, let message):
-          // A failed file must not look like progress.
-          fractions[source] = 0
-          failures.append(Failure(file: source, message: message))
+        case .progress: break
+        case .finished(_, let urls): outputs += urls
+        case .failed(let source, let message): failures.append(Failure(file: source, message: message, isShared: tally.isShared(source)))
         }
-        if total > 1 || fractions.values.contains(where: { $0 < 1 }) || progress != nil {
-          progress = min(fractions.values.reduce(0, +) / Double(total), 1)
-        }
+        if progress != tally.progress { progress = tally.progress }
       }
-      let isCutShort = Task.isCancelled && saved + failures.count < total
+      let isCutShort = Task.isCancelled && !tally.isComplete
       if isCutShort, outputs.isEmpty {
         // As if it had never started: the results from before are back too.
         (outputs, failures, wasStopped) = earlier
@@ -593,7 +667,7 @@ public final class WheelModel {
         return
       }
       if !outputs.isEmpty { lastOutputs = outputs }
-      converted = (files, saved, folderName)
+      converted = (files, tally.saved, tally.total, folderName)
       wasStopped = isCutShort
       if failures.isEmpty, !outputs.isEmpty, !isCutShort {
         // The files are already saved; this only lets the green close the circle. A click skips it.
@@ -606,16 +680,18 @@ public final class WheelModel {
     }
   }
 
-  /// Opens a page from the slice that was pressed for it.
-  private func enter(_ next: Page, from index: Int) {
-    trail.append(Step(page: page, index: index))
-    go(next)
+  /// Opens a page from the slice that was pressed for it, with what that decided.
+  private func enter(_ next: Page, from index: Int, with changed: Plan? = nil, returningTo place: Int? = nil) {
+    trail.append(Step(page: page, index: index, plan: plan))
+    if let changed { plan = changed }
+    go(next, returningTo: place)
   }
 
   /// Returns to the page before this one, or does nothing if there is none.
   @discardableResult
   private func goBack() -> Bool {
     guard let step = trail.popLast() else { return false }
+    plan = step.plan
     go(step.page, returningTo: step.index)
     return true
   }
