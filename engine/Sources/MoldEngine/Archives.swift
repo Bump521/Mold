@@ -101,7 +101,7 @@ enum Archives {
     }
   }
 
-  static func comicToPDF(_ s: Source, job: Job) throws -> [Output] {
+  static func comicToPDF(_ s: Source, box: CGSize? = nil, job: Job) throws -> [Output] {
     let folder = try extract(s, job: job)
     let files = (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
       .filter { !$0.lastPathComponent.hasPrefix(".") && !$0.path.contains("/__MACOSX/") }
@@ -109,7 +109,7 @@ enum Archives {
     let pages = files.map(Source.init).filter { $0.group == .image }
     guard !pages.isEmpty else { throw Failure("\(s.name) has no images in it.") }
     let out = job.temp("pdf")
-    try Images.writePDF(pages, to: out, job: job)
+    try Images.writePDF(pages, to: out, box: box, job: job)
     return [Output(file: out, stem: s.stem, ext: "pdf")]
   }
 }

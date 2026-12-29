@@ -13,7 +13,7 @@ public struct Target: Codable, Hashable, Identifiable, Sendable {
 public struct Options: Codable, Sendable {
   /// 0...1. Used by lossy images, audio and video.
   public var quality: Double
-  /// With target "pdf": merge every input into one PDF.
+  /// With target "pdf": every input into one PDF, in the order given.
   public var combine: Bool
 
   public init(quality: Double = 0.85, combine: Bool = false) {
@@ -42,6 +42,11 @@ public enum Mold {
     return ids.compactMap { Formats.target($0) }
   }
 
+  /// Whether the files can become one PDF: two or more, each a PDF or able to become one.
+  public static func canCombine(_ files: [URL]) -> Bool {
+    files.count > 1 && files.allSatisfy { Routes.canCombine(Source($0)) }
+  }
+
   /// Starts at once. Stop iterating (or cancel the task) to cancel the work.
   public static func convert(
     _ files: [URL], to target: String, into folder: URL, options: Options = Options()
@@ -62,7 +67,7 @@ public enum Mold {
     emit: @escaping @Sendable (Event) -> Bool
   ) async {
     let sources = files.map(Source.init)
-    // Loose files going into an archive, or a merged PDF, are one job.
+    // Loose files going into an archive, or a combined PDF, are one job.
     var jobs: [[Source]] = []
     if Formats.archiveOutputs.contains(target), target != "folder" {
       let loose = sources.filter { !$0.isArchive }
@@ -114,7 +119,9 @@ public enum Mold {
               reply.resume(returning: true)
             } catch {
               if !job.isCancelled {
-                _ = emit(.failed(source: lead, message: Failure.message(for: error, inputs[0])))
+                let blamed = inputs.count > 1 ? job.blamed ?? inputs[0] : inputs[0], message = Failure.message(for: error, blamed)
+                // A full disk is no file's fault.
+                _ = emit(.failed(source: message == Failure.noSpace.message ? lead : blamed.url, message: message))
               }
               reply.resume(returning: false)
             }

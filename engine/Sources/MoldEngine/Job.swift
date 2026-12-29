@@ -37,6 +37,9 @@ final class Job: @unchecked Sendable {
   private(set) var staging = URL(fileURLWithPath: "/")
   private var counter = 0
   private var lastProgress = 0.0
+  private var share = (from: 0.0, size: 1.0)
+  /// The file that stopped a job with several files.
+  private(set) var blamed: Source?
 
   init(options: Options, onProgress: @escaping (Double) -> Void) {
     self.options = options
@@ -64,11 +67,19 @@ final class Job: @unchecked Sendable {
   }
 
   func progress(_ fraction: Double) {
-    let value = min(max(fraction, 0), 1)
+    let value = share.from + share.size * min(max(fraction, 0), 1)
     if value - lastProgress >= 0.01 {
       lastProgress = value
       onProgress(value)
     }
+  }
+
+  /// Work on one file of several: its progress fills only its own share, and a failure is its fault.
+  func part<T>(_ s: Source, from: Double, size: Double, _ body: () throws -> T) throws -> T {
+    let whole = share
+    share = (whole.from + from * whole.size, size * whole.size)
+    defer { share = whole }
+    do { return try autoreleasepool(invoking: body) } catch { blamed = s; throw error }
   }
 
   /// A new, unused path in the staging folder.
@@ -88,16 +99,19 @@ final class Job: @unchecked Sendable {
   func perform(_ inputs: [Source], to target: String, into folder: URL) throws -> [URL] {
     let fm = FileManager.default
     guard Formats.target(target) != nil else { throw Failure("Mold can't convert to “\(target)”.") }
+    let combining = target == "pdf" && inputs.count > 1
     for input in inputs {
+      if combining { blamed = input }
       guard fm.isReadableFile(atPath: input.url.path) else {
         throw Failure(fm.fileExists(atPath: input.url.path)
           ? "Mold isn't allowed to open \(input.name). Check its permissions in Finder."
           : "\(input.name) can't be found. It may have been moved or deleted.")
       }
-      guard Routes.targets(for: input).contains(target) else {
+      guard combining ? Routes.canCombine(input) : Routes.targets(for: input).contains(target) else {
         throw Failure(target == "folder" ? "\(input.name) isn't an archive, so there is nothing to extract." : "\(input.name) can't be converted to \(Formats.target(target)!.title).")
       }
     }
+    blamed = nil
     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     // Same volume as the destination, so the final move is instant.
     staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true)

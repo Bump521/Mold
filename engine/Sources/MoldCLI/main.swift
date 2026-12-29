@@ -4,6 +4,7 @@ import MoldEngine
 let usage = """
   mold-cli targets <files...>
   mold-cli convert <files...> --to <format> --out <folder> [--quality 0-1] [--combine]
+    --combine  with --to pdf: all files in one PDF, in the order given
 
   """
 
