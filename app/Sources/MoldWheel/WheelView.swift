@@ -32,14 +32,15 @@ struct Tone {
 }
 
 public struct WheelView: View {
-  /// The window: the wheel and the text above or below it.
-  public nonisolated static let side: CGFloat = 460
+  /// The window: the wheel, the text above or below it, and the shadow of that text.
+  public nonisolated static let side: CGFloat = 480
   /// The drawing area of the wheel itself, in the middle of the window.
   static let ring: CGFloat = 420
   /// How far the text can reach from the wheel's centre. With less room than this under it, it goes above.
   public static let captionReach: CGFloat = 230
 
   var model: WheelModel
+  private let checkPress: CheckPress
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorScheme) private var scheme
   @State private var opening = 0.0
@@ -52,7 +53,12 @@ public struct WheelView: View {
   @State private var sparking: Int?
   @State private var openedAt = ContinuousClock.now
 
-  public init(model: WheelModel) { self.model = model }
+  public init(model: WheelModel) { self.init(model: model, checkPress: CheckPress()) }
+
+  init(model: WheelModel, checkPress: CheckPress) {
+    self.model = model
+    self.checkPress = checkPress
+  }
 
   /// Does the one-time measuring and drawing ahead of time, so the first opening starts at once.
   public static func prepare(for model: WheelModel) {
@@ -61,8 +67,8 @@ public struct WheelView: View {
   }
 
   /// A fixed moment of the opening, for previews.
-  public init(model: WheelModel, opening: Double) {
-    self.model = model
+  init(model: WheelModel, opening: Double, checkPress: CheckPress = CheckPress()) {
+    self.init(model: model, checkPress: checkPress)
     _opening = State(initialValue: opening)
   }
 
@@ -97,9 +103,7 @@ public struct WheelView: View {
           .id(sparking)
           .accessibilityHidden(true)
       }
-      if let text = model.caption, opening >= 1 {
-        Caption(text: text, isSentence: isMessage, isAbove: model.isCaptionAbove).transition(.opacity)
-      }
+      Pills(model: model, checkPress: checkPress, isShown: opening >= 1)
     }
     .frame(width: Self.side, height: Self.side)
     .modifier(WheelAccessibility(model: model))
@@ -143,6 +147,36 @@ public struct WheelView: View {
     withAnimation(Animation(PopAnimation())) { pulse = 1 }
     sparking = model.run
   }
+}
+
+/// What stands under or above the wheel: the text, and past it the checkbox.
+private struct Pills: View {
+  var model: WheelModel
+  var checkPress: CheckPress
+  var isShown: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    let soft = reduceMotion ? nil : WheelMotion.soft, isForOne = model.position != nil
+    ZStack {
+      if isShown, let text = model.caption {
+        Caption(text: text, position: model.note == nil ? model.position : nil, isSentence: isMessage, isAbove: model.isCaptionAbove)
+          // One name fades into the other. A pill changing its width would cut the names on the way.
+          .id(isForOne)
+          .transition(.opacity)
+      }
+    }
+    .animation(soft, value: isForOne)
+    ZStack {
+      if isShown, model.showsCheck, let isOn = model.appliesToAll {
+        CheckPill(isOn: isOn, isHot: model.isCheckHighlighted, isPressed: checkPress.isDown)
+          .offset(y: CheckPill.frame(isAbove: model.isCaptionAbove).midY)
+          .transition(.opacity)
+      }
+    }
+    // Not when it makes way for a message, which would show through it.
+    .animation(soft, value: model.appliesToAll != nil)
+  }
 
   /// Whether the text is a message to read, not a file's name.
   private var isMessage: Bool {
@@ -158,6 +192,7 @@ public struct WheelView: View {
 /// The text under or above the wheel. It grows away from the wheel.
 struct Caption: View {
   var text: String
+  var position: String?
   var isSentence: Bool
   var isAbove: Bool
 
@@ -167,7 +202,7 @@ struct Caption: View {
   static let room = WheelView.captionReach - near
 
   var body: some View {
-    CaptionPill(text: text, isSentence: isSentence)
+    CaptionPill(text: text, position: position, isSentence: isSentence)
       .frame(width: WheelGeometry.outerRadius * 2, height: Self.room, alignment: isAbove ? .bottom : .top)
       .offset(y: (Self.near + Self.room / 2) * (isAbove ? -1 : 1))
   }
@@ -175,23 +210,52 @@ struct Caption: View {
 
 struct CaptionPill: View {
   var text: String
+  /// Which of several files the text names. It is never cut.
+  var position: String?
   /// Sentences wrap, up to three lines. Names stay on one line and lose their middle, so the ending still shows.
   var isSentence: Bool
   @Environment(\.colorScheme) private var scheme
   @Environment(\.colorSchemeContrast) private var contrast
 
+  static let font = Font.system(size: 13, weight: .medium, design: .rounded)
+  /// With one line of text.
+  static let height: CGFloat = 32
+  private static let padding: CGFloat = 14, spacing: CGFloat = 8
+
+  static func width(of text: String) -> CGFloat {
+    (text as NSString).size(withAttributes: [.font: LabelLayout.font(13, .medium)]).width
+  }
+
+  /// How wide the pill is with this text on one line.
+  static func width(_ text: String, position: String?) -> CGFloat {
+    min(width(of: text) + (position.map { spacing + width(of: $0) } ?? 0) + padding * 2, WheelGeometry.outerRadius * 2)
+  }
+
+  /// With a little to spare, so that drawing it never needs a second line after all.
+  static func isOneLine(_ text: String) -> Bool {
+    !text.contains("\n") && width(of: text) + 2 <= WheelGeometry.outerRadius * 2 - padding * 2
+  }
+
   var body: some View {
-    // One line makes a capsule 32 points tall; more lines keep the same corners.
-    let shape = RoundedRectangle(cornerRadius: 16), tone = Tone(scheme, contrast)
-    Text(text)
-      .font(.system(size: 13, weight: .medium, design: .rounded))
-      .multilineTextAlignment(.center)
-      .lineLimit(isSentence ? 3 : 1)
-      .truncationMode(isSentence ? .tail : .middle)
-      .padding(.horizontal, 14)
-      .padding(.vertical, 8)
-      .overlay { if let edge = tone.edge { shape.strokeBorder(edge) } }
-      .glassEffect(.regular.tint(tone.caption), in: shape)
+    // One line makes a capsule; more lines keep the same corners.
+    let shape = RoundedRectangle(cornerRadius: Self.height / 2), tone = Tone(scheme, contrast)
+    HStack(spacing: Self.spacing) {
+      Text(text)
+        .multilineTextAlignment(.center)
+        .lineLimit(isSentence ? 3 : 1)
+        .truncationMode(isSentence ? .tail : .middle)
+      if let position {
+        Text(position)
+          .opacity(contrast == .increased ? 1 : 0.7)
+          .fixedSize()
+          .layoutPriority(1)
+      }
+    }
+    .font(Self.font)
+    .padding(.horizontal, Self.padding)
+    .padding(.vertical, 8)
+    .overlay { if let edge = tone.edge { shape.strokeBorder(edge) } }
+    .glassEffect(.regular.tint(tone.caption), in: shape)
   }
 }
 
@@ -401,7 +465,7 @@ struct GlassSlice: View, @preconcurrency Equatable {
 
   private var tint: Color? {
     if isHot { return isPressed ? tone.pressed : tone.strong }
-    return isDropTarget || slice.isOn ? tone.quiet : nil
+    return isDropTarget || slice.isOn || slice.isMain ? tone.quiet : nil
   }
 }
 
