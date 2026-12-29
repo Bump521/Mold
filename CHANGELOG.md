@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Resize brings files under a size in KB, MB or GB, or to a width, height or percentage. Pick the unit, then the number, or type any number on the wheel. It works for photos, PDFs (file size only), and video and compressed audio when FFmpeg is installed
 - Clicking the ring in the menu bar opens a menu with Open Wheel, Choose Files…, Settings…, About Mold and Quit Mold
 - Settings show what they are set to, and say in the wheel when a shortcut is taken or a permission is missing. The menu bar opens them in the wheel too
 - The shortcuts are now Control-Option-click, Control-Command-M, Option-Shift-Space and Option-Space. Control-Option-M is gone, because VoiceOver uses those keys
