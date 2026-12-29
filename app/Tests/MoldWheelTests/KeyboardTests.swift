@@ -27,8 +27,8 @@ final class HeldConverter: Converter, @unchecked Sendable {
   private(set) var events: AsyncStream<ConvertEvent>.Continuation?
   let list: [Format]
   init(_ list: [Format]) { self.list = list }
-  func formats(for files: [URL]) -> [Format] { list }
-  func convert(_ files: [URL], to format: String, into folder: URL, quality: Double, combine: Bool) -> AsyncStream<ConvertEvent> {
+  func inspect(_ files: [URL]) -> [FileInfo] { files.map { _ in FileInfo(kind: list.first?.group ?? "", formats: list) } }
+  func convert(_ picks: [Pick], into folder: URL, quality: Double) -> AsyncStream<ConvertEvent> {
     AsyncStream { events = $0 }
   }
 }
