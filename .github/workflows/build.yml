@@ -27,6 +27,10 @@ jobs:
       - name: Build the app
         run: app/script/build.sh
       - name: Test the engine
-        run: swift test --package-path engine
+        # One at a time: GitHub's Macs have no HEIC hardware, and writing several photos at once jams them.
+        timeout-minutes: 15
+        env:
+          MOLD_RUST: ${{ github.workspace }}/engine/rust/target/release/mold-rust
+        run: swift test --package-path engine --no-parallel
       - name: Test the app
         run: swift test --package-path app
