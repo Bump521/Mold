@@ -27,6 +27,7 @@ Mold runs entirely on your Mac.
 
 - **One wheel.** It opens where your cursor is and closes when you're done.
 - **Shows only what works.** Drop in files and Mold lists the formats all of them can become.
+- **One file or hundreds.** Pick one format for all of them, or a different one for each file or kind.
 - **Many kinds of file.** Images, documents, data, audio, video, archives, fonts, 3D and subtitles.
 - **Leaves your originals alone.** Results are new files, and nothing is ever overwritten.
 - **Private.** Conversions happen on your Mac. Mold has no account and no tracking, and it doesn't use the network.
@@ -63,6 +64,7 @@ To allow the click, turn on Mold in **System Settings > Privacy & Security > Acc
 | Open it | Control-Option-click anywhere, or click the ring in the menu bar and choose **Open Wheel** |
 | Add files | Select them in Finder before you open the wheel, drop them on it, or press Command-V to paste or Command-O to choose |
 | Pick | Click a slice, press 1 to 8, or move with the arrow keys or Tab and press Return |
+| Pick file by file | With several files, turn off **Apply to All** under the wheel or press A |
 | Go back | Click the arrow in the hole or press Escape |
 | Stop converting | Click the X in the hole, or press Escape or Command-Period |
 | Close | Click outside the wheel or press Command-W |
@@ -70,6 +72,16 @@ To allow the click, turn on Mold in **System Settings > Privacy & Security > Acc
 In Finder you can also right-click a file and choose **Services > Convert with Mold**.
 
 When your files are ready, **Show in Finder** and **Copy** give you the results, and **Convert Again** makes another format from the same files. If a file couldn't be converted, **Errors** shows a slice for it. Point at the slice to read the reason, or click **Copy List** to copy them all.
+
+### Several files at once
+
+**Apply to All** is on when you add several files, so one pick converts them all. Turn it off to pick for each file. The text under the wheel says which file it is. Turn it on again, and the next pick is for all the files that are left. **Skip** leaves a file out.
+
+When the files are of different kinds, such as songs and photos, **By Kind** lets you pick once for each kind.
+
+If you made more than one pick, the wheel shows them all before it starts. Click one to change it, then click **Convert**.
+
+### While it works
 
 You can close the wheel while Mold works. The ring in the menu bar fills up, and a notification tells you when it's done. If you quit too early, the wheel asks you to quit again.
 

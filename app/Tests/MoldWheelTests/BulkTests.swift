@@ -261,10 +261,16 @@ private struct Look: Equatable {
       #expect(m.appliesToAll == (index < 4 ? false : nil), "the last file needs no checkbox")
       try press(["WAV", "FLAC", "Skip", "WAV", "M4A"][index])
     }
-    #expect(m.page == .review(offset: 0) && m.pageTitle == "Review" && m.caption == nil && m.position == nil && m.appliesToAll == nil)
+    #expect(m.page == .review(offset: 0) && m.pageTitle == "Review" && m.caption == "4 files to 3 formats" && m.position == nil && m.appliesToAll == nil)
     #expect(titles == ["Convert", "a.mp3", "b.mp3", "c.mp3", "d.mp3", "e.mp3"])
     #expect(details == [nil, "WAV", "FLAC", "Skipped", "WAV", "M4A"])
     #expect(m.slices.map(\.isMain) == [true, false, false, false, false, false])
+    m.highlighted = 2
+    #expect(m.caption == "b.mp3 to FLAC", "the whole name, which the slice may have cut")
+    m.highlighted = 3
+    #expect(m.caption == "c.mp3, skipped")
+    m.highlighted = 0
+    #expect(m.caption == "4 files to 3 formats")
     #expect(m.slices.map(\.isName) == [false, true, true, true, true, true])
     converter.isHeld = true
     try press("Convert")
@@ -399,6 +405,7 @@ private struct Look: Equatable {
     m.toggleAppliesToAll()
     try press("Skip", "Skip")
     #expect(titles == ["Convert", "a.mp3", "b.mp3"] && m.slices.map(\.isEnabled) == [false, true, true])
+    #expect(m.caption == "Every file is skipped")
     m.press(0)
     #expect(m.page == .review(offset: 0) && converter.picks.isEmpty)
     try press("b.mp3", "WAV")

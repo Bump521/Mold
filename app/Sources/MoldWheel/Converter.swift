@@ -49,6 +49,6 @@ public struct Pick: Hashable, Sendable {
 public protocol Converter: Sendable {
   /// One answer for each file, in the same order. Called off the main thread.
   func inspect(_ files: [URL]) -> [FileInfo]
-  /// All picks are one piece of work. An archive or one PDF reports with the first of its files as the source.
+  /// All picks are one piece of work. An archive or one PDF reports once, with one of its files as the source.
   func convert(_ picks: [Pick], into folder: URL, quality: Double) -> AsyncStream<ConvertEvent>
 }

@@ -246,7 +246,8 @@ private final class Counter: @unchecked Sendable { var count = 0 }
     }
     #expect(
       heard.texts == [
-        "drum take 1.mp3, 1 of 3. Formats", "drum take 2.mp3, 2 of 3. Formats", "poster.png, 3 of 3. Formats", "Review",
+        "drum take 1.mp3, 1 of 3. Formats", "drum take 2.mp3, 2 of 3. Formats", "poster.png, 3 of 3. Formats",
+        "Review. 3 files to 3 formats",
       ])
   }
 

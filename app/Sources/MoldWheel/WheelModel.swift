@@ -367,7 +367,8 @@ public final class WheelModel {
   public var caption: String? {
     if let note { return note }
     switch page {
-    case .home, .quality, .review: return nil
+    case .home, .quality: return nil
+    case .review: return choiceText
     case .settings: return settings.loginNotice
     case .shortcuts: return settings.shortcutNotice
     case .errors: return reason
@@ -415,7 +416,19 @@ public final class WheelModel {
     return outputs.count == 1 ? "Saved to \(converted.folder)" : "\(outputs.count) files saved to \(converted.folder)"
   }
 
-  /// Why the file pointed at failed. It is the only text that follows the pointer.
+  /// The choice pointed at in full, because its slice may have cut the name. Otherwise what Convert will do.
+  private var choiceText: String {
+    let slices = slices
+    if let highlighted, slices.indices.contains(highlighted), case .choice(let index) = slices[highlighted].action {
+      let choice = plan.choices[index]
+      return choice.format == nil ? "\(choice.name), skipped" : "\(choice.name) to \(slices[highlighted].detail ?? "")"
+    }
+    guard plan.choices.contains(where: { $0.format != nil }) else { return "Every file is skipped" }
+    let summary = plan.summary
+    return "\(summary.files) to \(summary.target)"
+  }
+
+  /// Why the file pointed at failed. Only this and the choices of the review follow the pointer.
   private var reason: String {
     if let failure = highlightedFailure { return failure.reason }
     return failures.count == 1 ? failures[0].reason : "Point at a file to see why it failed"
@@ -526,7 +539,9 @@ public final class WheelModel {
       note = "Copied"
     case .more(let next):
       // Round to the first page, which goes back to where it did before.
-      if let at = trail.lastIndex(where: { $0.page == next && $0.plan == plan }) {
+      // Only the pages since the last change count: an earlier visit is a step of its own.
+      let recent = (trail.lastIndex { $0.plan != plan } ?? -1) + 1
+      if let at = trail[recent...].firstIndex(where: { $0.page == next }) {
         trail.removeSubrange(at...)
         go(next)
       } else {
