@@ -22,6 +22,14 @@ public enum ConvertEvent: Sendable {
 public protocol Converter: Sendable {
   /// Called off the main thread.
   func formats(for files: [URL]) -> [Format]
+  /// Whether these files can become one PDF. Called off the main thread.
+  func canCombine(_ files: [URL]) -> Bool
   func convert(_ files: [URL], to format: String, into folder: URL, quality: Double, combine: Bool)
     -> AsyncStream<ConvertEvent>
+}
+
+extension Converter {
+  public func canCombine(_ files: [URL]) -> Bool {
+    files.count > 1 && formats(for: files).contains { $0.id == "pdf" }
+  }
 }

@@ -7,6 +7,8 @@ public struct Slice: Identifiable, Equatable, Sendable {
     case setQuality(Double)
     case shortcuts, setShortcut(Shortcut), toggleLogin, about, quit
     case group(String), format(Format), combine, more(WheelModel.Page)
+    /// On the order page: makes the PDF, a file's place, and more files.
+    case join, place(Int), turn(Int)
     case show, copy, another, startOver
     case errors, error(Failure), copyErrors
   }
@@ -69,7 +71,7 @@ public protocol WheelHost: AnyObject {
 public final class WheelModel {
   public enum Page: Equatable, Sendable {
     case home, quality, settings, shortcuts
-    case reading, formats(group: String?, offset: Int)
+    case reading, formats(group: String?, offset: Int), order
     case converting, done, errors(offset: Int)
   }
 
@@ -88,7 +90,7 @@ public final class WheelModel {
   public static let maxSlices = 8
   public let settings = WheelSettings()
 
-  public private(set) var page: Page = .home
+  public private(set) var page: Page = .home { didSet { if page != .order { leaveOrder() } } }
   /// Changes on every page turn, so the view can replay the sweep.
   public private(set) var turn = 0
   /// Set when the last page turn went back: the slice, on the page now showing, that had opened
@@ -96,6 +98,9 @@ public final class WheelModel {
   public private(set) var returnedTo: Int?
   public private(set) var files: [URL] = []
   public private(set) var formats: [Format] = []
+  /// The files can become one PDF.
+  public private(set) var canCombine = false
+  let orderPage = OrderPage()
   /// What the conversion on show has saved, growing as each file is done.
   public private(set) var outputs: [URL] = []
   public private(set) var failures: [Failure] = []
@@ -194,6 +199,8 @@ public final class WheelModel {
       []
     case .formats(let group, let offset):
       formatSlices(group: group, offset: offset)
+    case .order:
+      orderSlices
     case .done:
       doneSlices
     }
@@ -224,11 +231,11 @@ public final class WheelModel {
     return paged(names, then: [Slice("Copy List", nil, .copyErrors)], offset: offset) { .errors(offset: $0) }
   }
 
+  private let onePDF = Slice("One PDF", nil, .combine)
+
   private var entries: [Slice] {
     var list = formats.map { Slice($0.title, nil, .format($0)) }
-    if files.count > 1, let pdf = formats.firstIndex(where: { $0.id == "pdf" }) {
-      list.insert(Slice("One PDF", nil, .combine), at: pdf + 1)
-    }
+    if canCombine { list.insert(onePDF, at: formats.firstIndex { $0.id == "pdf" }.map { $0 + 1 } ?? list.count) }
     return list
   }
 
@@ -248,8 +255,9 @@ public final class WheelModel {
       return members.count == 1 ? members[0] : Slice(Self.groupTitle(name), nil, .group(name))
     }
     // With too many kinds to stand beside a format and More, they are paged like the formats.
-    guard others.count < Self.maxSlices - 1 else { return paged(own + others, offset: offset, page: page) }
-    return paged(own, then: others, offset: offset, page: page)
+    let fixed = canCombine ? [onePDF] : []
+    guard fixed.count + others.count < Self.maxSlices - 1 else { return paged(own + others, then: fixed, offset: offset, page: page) }
+    return paged(own, then: fixed + others, offset: offset, page: page)
   }
 
   /// A page of `list`, with a last slice that opens the next page. The slices in `others` are on the first page only.
@@ -266,7 +274,6 @@ public final class WheelModel {
   private static func group(of slice: Slice) -> String? {
     switch slice.action {
     case .format(let format): format.group
-    case .combine: "document"
     default: nil
     }
   }
@@ -286,6 +293,7 @@ public final class WheelModel {
     case .formats(nil, let offset): offset == 0 ? "Formats for \(subject)" : "More formats for \(subject)"
     case .formats(let group?, let offset):
       offset == 0 ? "\(Self.groupTitle(group)) formats" : "More \(group == "model" ? "3D" : group) formats"
+    case .order: "Order of \(subject)"
     case .converting: "Converting \(subject) to \(target)"
     case .done: "Results"
     case .errors(let offset): offset == 0 ? "Errors" : "More errors"
@@ -299,7 +307,7 @@ public final class WheelModel {
     // Also while the green closes the circle: the click ends that and shows the results, as stopping does.
     case .converting: .stop
     case .done: .close
-    case .quality, .settings, .shortcuts, .reading, .formats, .errors: trail.isEmpty ? .close : .back
+    case .quality, .settings, .shortcuts, .reading, .formats, .order, .errors: trail.isEmpty ? .close : .back
     }
   }
 
@@ -312,6 +320,7 @@ public final class WheelModel {
     case .shortcuts: return settings.shortcutNotice
     case .errors: return reason
     case .reading, .formats: return subject
+    case .order: return pointedFile?.name ?? "Drag files into order"
     case .converting: return "\(subject) to \(target)"
     case .done: return result
     }
@@ -322,7 +331,8 @@ public final class WheelModel {
     if wasStopped { return "\(converted.saved) of \(converted.files.count) saved\(failed)" }
     if outputs.isEmpty {
       if failures.count > 1 { return "\(failures.count) files failed" }
-      return failures.first?.message ?? "Nothing was converted"
+      // One PDF fails because of any one of its files.
+      return failures.first.map { converted.files.count > 1 ? $0.reason : $0.message } ?? "Nothing was converted"
     }
     if !failures.isEmpty { return "\(outputs.count) saved to \(converted.folder)\(failed)" }
     return outputs.count == 1 ? "Saved to \(converted.folder)" : "\(outputs.count) files saved to \(converted.folder)"
@@ -378,10 +388,11 @@ public final class WheelModel {
     let converter = converter
     work?.cancel()
     work = Task {
-      let found = await Task.detached(priority: .userInitiated) { converter.formats(for: urls) }.value
+      let (found, canCombine) = await Task.detached(priority: .userInitiated) { (converter.formats(for: urls), converter.canCombine(urls)) }.value
       guard !Task.isCancelled else { return }
       formats = found
-      if found.isEmpty {
+      self.canCombine = canCombine
+      if found.isEmpty, !canCombine {
         if !goBack() { go(hadResults ? .done : .home) }
         note = urls.count == 1 ? "Mold can't convert this file" : "These files share no format"
       } else {
@@ -442,7 +453,12 @@ public final class WheelModel {
         enter(next, from: index)
       }
     case .format(let format): convert(to: format.id, title: format.title, combine: false, from: index)
-    case .combine: convert(to: "pdf", title: "one PDF", combine: true, from: index)
+    case .combine:
+      prepareOrder()
+      enter(.order, from: index)
+    case .join: combine(orderPage.order.files, from: index)
+    case .place(let place): pickUpOrPutDown(place)
+    case .turn(let way): turnFiles(way)
     case .another: load(converted.files)
     case .startOver:
       trail = []
@@ -489,6 +505,7 @@ public final class WheelModel {
   /// Esc or a click in the hole: one step back, then close.
   public func back() {
     note = nil
+    if isCarrying { return putBack() }
     switch page {
     // The conversion itself turns the page, once it knows what was saved.
     case .converting: work?.cancel()
@@ -501,8 +518,9 @@ public final class WheelModel {
 
   /// `offset` is measured from the centre of the hole.
   public func highlight(at offset: CGPoint) {
+    if isCarrying { return carry(to: offset) }
     let slices = slices
-    let index = slices.isEmpty ? nil : WheelGeometry(count: slices.count).slice(at: offset)
+    let index = slices.isEmpty ? nil : WheelGeometry(for: slices).slice(at: offset)
     let enabled = index.flatMap { slices[$0].isEnabled ? $0 : nil }
     if highlighted != enabled { highlighted = enabled }
   }
@@ -511,6 +529,12 @@ public final class WheelModel {
     host?.dismiss()
     trail = []
     page = .home
+  }
+
+  /// Makes one PDF of these files, in this order.
+  private func combine(_ files: [URL], from index: Int) {
+    self.files = files
+    convert(to: "pdf", title: "one PDF", combine: true, from: index)
   }
 
   private func convert(to id: String, title: String, combine: Bool, from index: Int) {

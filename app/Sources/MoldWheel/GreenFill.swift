@@ -60,6 +60,8 @@ struct FillMotion {
 struct GreenFill: NSViewRepresentable {
   /// How many slices the wheel had. They grow together as the green sets off.
   var count: Int
+  /// The first slice's width, where it differs.
+  var lead: Double?
   /// False if the slices are whole at once, without moving.
   var isJoining: Bool
   var progress: Double?
@@ -69,7 +71,7 @@ struct GreenFill: NSViewRepresentable {
   var onClosing: (Double) -> Void
   var onClosed: () -> Void
 
-  func makeNSView(context: Context) -> GreenFillView { GreenFillView(count: count, isJoining: isJoining) }
+  func makeNSView(context: Context) -> GreenFillView { GreenFillView(count: count, lead: lead, isJoining: isJoining) }
 
   func updateNSView(_ view: GreenFillView, context: Context) {
     view.progress = progress
@@ -107,8 +109,8 @@ final class GreenFillView: NSView {
   /// Keeps the green and its glow inside the donut, and out of the gaps until they have closed.
   private let gaps = CAShapeLayer()
 
-  init(count: Int, isJoining: Bool) {
-    geometry = WheelGeometry(count: count)
+  init(count: Int, lead: Double? = nil, isJoining: Bool) {
+    geometry = WheelGeometry(count: count, lead: lead)
     joining = isJoining ? 0 : nil
     let side = WheelView.ring
     super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
