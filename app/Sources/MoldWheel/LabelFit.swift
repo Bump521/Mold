@@ -15,11 +15,14 @@ struct LabelFit: Equatable {
   /// One entry per slice, with "\n" where the label wraps.
   let texts: [String]
   let layouts: [LabelLayout]
+  /// Where each label is centred, from the middle of the hole.
+  let centers: [CGPoint]
 
   private static var known: [[String]: LabelFit] = [:]
 
   static func page(_ slices: [Slice]) -> LabelFit {
     if slices.first?.action == .size(.go) { return pad }
+    if slices.first?.action == .join { return OrderLayout.labels(slices) }
     let key = slices.map { "\($0.isOn ? "✓" : $0.isName ? "n" : $0.isChoice ? "c" : $0.symbol == nil ? "-" : "+")\($0.title)\n\($0.detail ?? "")" }
     if let fit = known[key] { return fit }
     // Any option on this page can be chosen next, so each leaves room for the checkmark.
@@ -50,7 +53,9 @@ struct LabelFit: Equatable {
       let detail = labels[index].1.map { cut($0, under: texts[index], size: size, symbol: symbol, index: index, count: slices.count) }
       return LabelLayout(texts[index], size: size, symbol: symbol, detail: detail)
     }
-    let fit = LabelFit(size: size, texts: texts, layouts: layouts)
+    let geometry = WheelGeometry(count: slices.count)
+    let centers = slices.indices.map { WheelGeometry.point(angle: geometry.mid($0), radius: geometry.labelRadius) }
+    let fit = LabelFit(size: size, texts: texts, layouts: layouts, centers: centers)
     known[key] = fit
     return fit
   }
@@ -208,10 +213,11 @@ struct LabelLayout: Equatable {
     }
   }
 
-  /// Only a symbol, centred by itself.
-  init(symbol: InkedSymbol) {
-    icon = Icon(image: symbol.image, center: symbol.offset)
-    boxes = [CGRect(x: -symbol.ink.width / 2, y: -symbol.ink.height / 2, width: symbol.ink.width, height: symbol.ink.height)]
+  /// Only a symbol.
+  init(symbol: String, size: CGFloat) {
+    guard let drawn = InkedSymbol.named(symbol, size: size) else { return }
+    icon = Icon(image: drawn.image, center: drawn.offset)
+    boxes = [CGRect(x: -drawn.ink.width / 2, y: -drawn.ink.height / 2, width: drawn.ink.width, height: drawn.ink.height)]
   }
 
   private mutating func add(_ text: String, _ font: NSFont, _ size: CGFloat, _ baseline: CGFloat, isDetail: Bool = false) {

@@ -74,19 +74,23 @@ public struct WheelView: View {
   }
 
   public var body: some View {
-    ZStack {
+    let ring = isConverting ? model.filling : model.slices
+    return ZStack {
       if model.page == .reading {
         BusyRing(opening: opening)
       } else {
         GlassRing(
-          opening: opening, turning: turning, returnedTo: model.returnedTo, slices: isConverting ? model.filling : model.slices,
+          opening: opening, turning: turning, returnedTo: model.returnedTo, slices: ring,
           highlighted: model.highlighted, pressed: model.pressed, isDropTarget: model.isDropTarget, joining: isConverting ? joining : nil, pulse: pulse
         )
+        if ring.first?.action == .join {
+          OrderRing(model: model, opening: opening, turning: turning, joining: isConverting ? joining : nil, pulse: pulse)
+        }
       }
       ZStack {
         if isConverting {
           GreenFill(
-            count: model.filling.count, isJoining: !reduceMotion, progress: model.progress, finishing: model.isFinishing, isPaused: !model.isOpen,
+            count: ring.count, lead: WheelGeometry(for: ring).lead, isJoining: !reduceMotion, progress: model.progress, finishing: model.isFinishing, isPaused: !model.isOpen,
             onClosing: squeeze, onClosed: pop
           )
             .id(model.run)
@@ -97,7 +101,9 @@ public struct WheelView: View {
       .frame(width: Self.ring, height: Self.ring)
       .modifier(WheelScale(opening: opening, pulse: pulse))
       .animation(.easeOut(duration: WheelMotion.turnDuration), value: isConverting)
-      HoleSymbol(hole: model.hole).modifier(WheelScale(opening: opening))
+      // The preview of a file takes the arrow's place.
+      HoleSymbol(hole: model.pointedFile == nil ? model.hole : .empty).modifier(WheelScale(opening: opening))
+      if let file = model.pointedFile?.file { HolePreview(picture: model.orderPage.pictures[file]).modifier(WheelScale(opening: opening)) }
       if let sparking {
         Sparks(seed: sparking, isShown: model.isOpen) { self.sparking = nil }
           .frame(width: Self.side, height: Self.side)
@@ -351,7 +357,7 @@ struct GlassRing: View, @preconcurrency Animatable {
   }
 
   private var ring: some View {
-    let geometry = WheelGeometry(count: slices.count)
+    let geometry = WheelGeometry(for: slices)
     let scale = WheelMotion.scale(opening) * pulse
     let opened = WheelMotion.sweep(opening) * WheelGeometry.turn
     let labels = LabelFit.page(slices)
@@ -362,15 +368,15 @@ struct GlassRing: View, @preconcurrency Animatable {
     return GlassEffectContainer(spacing: 0) {
       ZStack {
         ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
-          let passed = sweep - Double(index) * geometry.width
+          let passed = sweep - geometry.left(index) + geometry.start, width = geometry.width(index)
           if let home, let returning, opening > 0.001 {
             if let part = returning[index] {
               GlassSlice(
                 slice: slice, label: labels.layouts[index],
                 isHot: highlighted == index && slice.isEnabled && index != home, isPressed: pressed == index, isDropTarget: isDropTarget,
                 start: part.start, sweep: part.sweep,
-                center: WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius), scale: scale,
-                shown: index == home ? WheelMotion.clamp((turning - 0.6) / 0.4) : WheelMotion.clamp((part.sweep / geometry.width - 0.45) / 0.55)
+                center: labels.centers[index], scale: scale,
+                shown: index == home ? WheelMotion.clamp((turning - 0.6) / 0.4) : WheelMotion.clamp((part.sweep / width - 0.45) / 0.55)
               )
               .equatable()
             }
@@ -378,9 +384,9 @@ struct GlassRing: View, @preconcurrency Animatable {
             GlassSlice(
               slice: slice, label: labels.layouts[index],
               isHot: highlighted == index && slice.isEnabled, isPressed: pressed == index, isDropTarget: isDropTarget,
-              start: geometry.start + Double(index) * geometry.width, sweep: min(passed, geometry.width),
-              center: WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius), scale: scale,
-              shown: WheelMotion.clamp((passed / geometry.width - 0.45) / 0.55)
+              start: geometry.left(index), sweep: min(passed, width),
+              center: labels.centers[index], scale: scale,
+              shown: WheelMotion.clamp((passed / width - 0.45) / 0.55)
             )
             .equatable()
           }
@@ -405,12 +411,12 @@ struct JoinedRing: View {
   @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
-    let geometry = WheelGeometry(count: slices.count), labels = LabelFit.page(slices)
+    let geometry = WheelGeometry(for: slices), labels = LabelFit.page(slices)
     let shape = Joined(geometry: geometry, progress: WheelMotion.sweep(joining), scale: scale)
     ZStack {
       if joining < 0.6 {
         ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
-          let center = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
+          let center = labels.centers[index]
           SliceLabel(slice: slice, label: labels.layouts[index], isHot: false, shown: 1)
             .offset(x: center.x, y: center.y)
         }

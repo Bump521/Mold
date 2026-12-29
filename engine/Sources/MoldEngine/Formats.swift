@@ -226,10 +226,13 @@ enum Routes {
     return out.filter { $0 != s.format } + packs
   }
 
+  static func canCombine(_ s: Source) -> Bool { canCombine(s, targets(for: s)) }
+  static func canCombine(_ s: Source, _ targets: [String]) -> Bool { s.format == "pdf" || targets.contains("pdf") }
+
   static func convert(_ inputs: [Source], to target: String, job: Job) throws -> [Output] {
     let first = inputs[0]
     if Formats.archiveOutputs.contains(target) { return try Archives.convert(inputs, to: target, job: job) }
-    if target == "pdf", inputs.count > 1 { return try Documents.mergePDF(inputs, job: job) }
+    if target == "pdf", inputs.count > 1 { return try Combine.pdf(inputs, job: job) }
     switch first.group {
     case .image:
       if Source.group(of: target) == .video { return try Media.convert(first, to: target, job: job) }

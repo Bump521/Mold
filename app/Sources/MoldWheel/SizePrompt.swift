@@ -94,9 +94,10 @@ private struct SizeText: View {
 extension LabelFit {
   /// The number pad: big digits, and symbols alone for its other two keys.
   static let pad: LabelFit = {
-    let keys = ["arrow.right"] + (1...10).map { "\($0 % 10)" } + ["delete.left"], size: CGFloat = 19
-    return LabelFit(size: size, texts: keys, layouts: keys.map {
-      InkedSymbol.named($0, size: size).map { LabelLayout(symbol: $0) } ?? LabelLayout($0, size: size, symbol: nil)
-    })
+    let keys = ["arrow.right"] + (1...10).map { "\($0 % 10)" } + ["delete.left"], size: CGFloat = 19, geometry = WheelGeometry(count: keys.count)
+    return LabelFit(
+      size: size, texts: keys,
+      layouts: keys.map { Int($0) == nil ? LabelLayout(symbol: $0, size: size) : LabelLayout($0, size: size, symbol: nil) },
+      centers: keys.indices.map { WheelGeometry.point(angle: geometry.mid($0), radius: geometry.labelRadius) })
   }()
 }

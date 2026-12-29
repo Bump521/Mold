@@ -59,7 +59,14 @@ enum Images {
   // MARK: Reading
 
   static func load(_ s: Source, all: Bool) throws -> [Frame] {
-    if s.format == "svg" || s.format == "pict" || s.format == "pct" { return [Frame(image: try rasterise(s), properties: [:], delay: 0)] }
+    var frames: [Frame] = []
+    try each(s, all: all) { frames.append($0) }
+    return frames
+  }
+
+  /// One frame at a time, so a long scan is never in memory whole.
+  private static func each(_ s: Source, all: Bool, _ body: (Frame) throws -> Void) throws {
+    if s.format == "svg" || s.format == "pict" || s.format == "pct" { return try body(Frame(image: rasterise(s), properties: [:], delay: 0)) }
     let broken = Failure("\(s.name) is damaged or isn't an image Mold can read.")
     guard let source = CGImageSourceCreateWithURL(s.url as CFURL, nil) else { throw broken }
     let count = CGImageSourceGetCount(source)
@@ -70,7 +77,7 @@ enum Images {
     } else if s.format == "ico" || s.format == "icns" || s.format == "cur" {
       indexes = [(0..<count).max { width(source, $0) < width(source, $1) }!]
     }
-    return try indexes.map { index in
+    for index in indexes { try autoreleasepool {
       var properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] ?? [:]
       let turned = (properties[kCGImagePropertyOrientation] as? Int ?? 1) != 1
       var image: CGImage?
@@ -90,8 +97,8 @@ enum Images {
         image = CGImageSourceCreateImageAtIndex(source, index, nil)
       }
       guard let image else { throw broken }
-      return Frame(image: image, properties: properties, delay: delay(properties))
-    }
+      try body(Frame(image: image, properties: properties, delay: delay(properties)))
+    } }
   }
 
   private static func width(_ source: CGImageSource, _ index: Int) -> Int {
@@ -196,19 +203,26 @@ enum Images {
     return CGImageDestinationFinalize(destination)
   }
 
-  static func writePDF(_ sources: [Source], to url: URL, job: Job) throws {
+  /// Pages have the size the picture says it has or, with `box`, the largest that fits in that paper.
+  static func writePDF(_ sources: [Source], to url: URL, box: CGSize? = nil, bookmarks: Bool = false, job: Job) throws {
     guard let pdf = CGContext(url as CFURL, mediaBox: nil, nil) else { throw Failure("Mold couldn't create the PDF.") }
+    var pages = 0, starts: [[CFString: Any]] = []
     for (n, s) in sources.enumerated() {
-      try autoreleasepool {
-        try job.check()
-        for frame in try load(s, all: s.format == "tiff") { try addPage(frame, photo: s.format != "png" && s.format != "gif", to: pdf, quality: job.options.quality) }
-        job.progress(Double(n + 1) / Double(sources.count))
+      try job.part(s, from: Double(n) / Double(sources.count), size: 1 / Double(sources.count)) {
+        starts.append([kCGPDFOutlineTitle: s.stem, kCGPDFOutlineDestination: pages + 1])
+        try each(s, all: s.format == "tiff") {
+          try job.check()
+          try addPage($0, photo: s.format != "png" && s.format != "gif", to: pdf, box: box, quality: job.options.quality)
+          pages += 1
+        }
+        job.progress(1)
       }
     }
+    if bookmarks { CGPDFContextSetOutline(pdf, [kCGPDFOutlineChildren: starts] as CFDictionary) }
     pdf.closePDF()
   }
 
-  static func addPage(_ frame: Frame, photo: Bool, to pdf: CGContext, quality: Double) throws {
+  static func addPage(_ frame: Frame, photo: Bool, to pdf: CGContext, box paper: CGSize?, quality: Double) throws {
     var image = frame.image
     if photo, !hasAlpha(image) {
       // PDF stores JPEG data as is, which keeps photo PDFs small.
@@ -219,8 +233,10 @@ enum Images {
       }
     }
     let dpi = frame.properties[kCGImagePropertyDPIWidth] as? Double ?? 72
-    let scale = 72 / (dpi >= 36 && dpi <= 2400 ? dpi : 72)
-    var box = CGRect(x: 0, y: 0, width: Double(image.width) * scale, height: Double(image.height) * scale)
+    let w = Double(image.width), h = Double(image.height)
+    var scale = 72 / (dpi >= 36 && dpi <= 2400 ? dpi : 72)
+    if let paper { scale = min(max(paper.width, paper.height) / max(w, h), min(paper.width, paper.height) / min(w, h)) }
+    var box = CGRect(x: 0, y: 0, width: w * scale, height: h * scale)
     pdf.beginPage(mediaBox: &box)
     pdf.draw(image, in: box)
     pdf.endPage()

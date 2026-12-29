@@ -10,7 +10,8 @@ public struct EngineConverter: Converter {
     Mold.inspect(files).map { info in
       MoldWheel.FileInfo(
         kind: info.isFolder ? "folder" : info.group?.rawValue ?? "",
-        formats: info.targets.map { Format(id: $0.id, title: $0.title, group: $0.group.rawValue) }, measure: info.measure.map(Self.measure))
+        formats: info.targets.map { Format(id: $0.id, title: $0.title, group: $0.group.rawValue) }, canCombine: info.canCombine,
+        measure: info.measure.map(Self.measure))
     }
   }
 

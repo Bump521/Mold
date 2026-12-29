@@ -30,6 +30,8 @@ adds the wide range of video and audio formats.
 - Without FFmpeg, audio files lose their title and artist tags.
 - YAML and TOML comments are dropped. Dates in TOML become text.
 - PDF to Word recovers the text, not the page design.
+- Combining PDFs ends their digital signatures, and a list field with several
+  choices loses them.
 
 ## Licences
 

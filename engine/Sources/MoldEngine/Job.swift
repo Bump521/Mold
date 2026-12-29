@@ -37,7 +37,9 @@ final class Job: @unchecked Sendable {
   private(set) var staging = URL(fileURLWithPath: "/")
   private var counter = 0
   private var lastProgress = 0.0
-  private var part = (index: 0, count: 1)
+  private var share = (from: 0.0, size: 1.0)
+  /// The file that stopped a job with several files.
+  private(set) var blamed: Source?
 
   init(options: Options, onProgress: @escaping (Double) -> Void) {
     self.options = options
@@ -64,21 +66,20 @@ final class Job: @unchecked Sendable {
     return try body()
   }
 
-  /// Work on one of several files that end up in one result, so that finishing it doesn't look like finishing them all.
-  func part<T>(_ index: Int, of count: Int, _ body: () throws -> T) rethrows -> T {
-    part = (index, count)
-    defer { part = (0, 1) }
-    let result = try body()
-    progress(1)
-    return result
-  }
-
   func progress(_ fraction: Double) {
-    let value = (Double(part.index) + min(max(fraction, 0), 1)) / Double(part.count)
+    let value = share.from + share.size * min(max(fraction, 0), 1)
     if value - lastProgress >= 0.01 {
       lastProgress = value
       onProgress(value)
     }
+  }
+
+  /// Work on one file of several: its progress fills only its own share, and a failure is its fault.
+  func part<T>(_ s: Source, from: Double, size: Double, _ body: () throws -> T) throws -> T {
+    let whole = share
+    share = (whole.from + from * whole.size, size * whole.size)
+    defer { share = whole }
+    do { return try autoreleasepool(invoking: body) } catch { blamed = s; throw error }
   }
 
   /// A new, unused path in the staging folder.
@@ -97,12 +98,15 @@ final class Job: @unchecked Sendable {
 
   func perform(_ inputs: [Source], to target: String, into folder: URL) throws -> [URL] {
     guard Formats.target(target) != nil else { throw Failure("Mold can't convert to “\(target)”.") }
+    let combining = target == "pdf" && inputs.count > 1
     for input in inputs {
+      if combining { blamed = input }
       try checkReadable(input)
-      guard Routes.targets(for: input).contains(target) else {
+      guard combining ? Routes.canCombine(input) : Routes.targets(for: input).contains(target) else {
         throw Failure(target == "folder" ? "\(input.name) isn't an archive, so there is nothing to extract." : "\(input.name) can't be converted to \(Formats.target(target)!.title).")
       }
     }
+    blamed = nil
     return try deliver(into: folder) {
       let made = try Routes.convert(inputs, to: target, job: self)
       try check()

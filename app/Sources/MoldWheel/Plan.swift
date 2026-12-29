@@ -4,7 +4,7 @@ import Foundation
 /// A value, so every step of the way back can keep the plan as it was there.
 struct Plan: Equatable, Sendable {
   struct Choice: Equatable, Sendable {
-    /// Places in `Plan.files`.
+    /// Places in `Plan.files`. For one PDF in the order of its pages.
     let files: [Int]
     /// nil leaves the files out.
     let format: Format?
@@ -57,6 +57,10 @@ struct Plan: Equatable, Sendable {
   private(set) var formats: [Format] = []
   /// They are of several kinds.
   private(set) var isMixed = false
+  /// They can become one PDF.
+  private(set) var canCombine = false
+  /// They were put in this order by hand, for the choice being changed.
+  private(set) var isOrdered = false
   /// All of them can be brought to some size.
   private(set) var canResize = false
   /// What to call them.
@@ -66,7 +70,7 @@ struct Plan: Equatable, Sendable {
     var files: [URL] = [], refused: [URL] = [], sorts: [FileInfo] = [], sort: [Int] = [], known: [FileInfo: Int] = [:]
     var measures: [FileMeasure?] = []
     for (file, var info) in zip(all, infos) {
-      guard !info.formats.isEmpty || info.measure != nil else {
+      guard !info.formats.isEmpty || info.measure != nil || info.canCombine else {
         refused.append(file)
         continue
       }
@@ -85,11 +89,13 @@ struct Plan: Equatable, Sendable {
     update()
   }
 
-  /// All files together if they share a format, else each kind by itself, else the files that can become the same.
+  /// All files together if they share a format or can be one PDF, else each kind by itself, else the files that can become the same.
   private func split(_ all: [Int]) -> [[Int]] {
-    guard shared(by: all).isEmpty else { return [all] }
-    return parts(of: all) { sorts[$0].kind }.flatMap { shared(by: $0).isEmpty ? parts(of: $0) { $0 } : [$0] }
+    guard shared(by: all).isEmpty, !canCombine(all) else { return [all] }
+    return parts(of: all) { sorts[$0].kind }.flatMap { shared(by: $0).isEmpty && !canCombine($0) ? parts(of: $0) { $0 } : [$0] }
   }
+
+  private func canCombine(_ all: [Int]) -> Bool { all.count > 1 && all.allSatisfy { sorts[sort[$0]].canCombine } }
 
   /// `all` divided by something about their sort, in the order each part first shows up.
   private func parts<Key: Hashable>(of all: [Int], by key: (Int) -> Key) -> [[Int]] {
@@ -175,9 +181,13 @@ struct Plan: Equatable, Sendable {
   // MARK: Changes
 
   /// Decides for the current files, and moves on to the next ones. No format leaves them out.
-  mutating func choose(_ format: Format?, combine: Bool = false, size: FileSize? = nil) {
+  /// `combining` has them in the order they get in one PDF.
+  mutating func choose(_ format: Format?, combining order: [URL]? = nil, size: FileSize? = nil) {
     guard !current.isEmpty else { return }
-    choices.insert(Choice(files: current, format: format, combine: combine, size: size, name: name(of: current)), at: place)
+    let places = Dictionary(zip(currentFiles, current), uniquingKeysWith: { first, _ in first })
+    let chosen = order.map { $0.compactMap { places[$0] } } ?? current
+    choices.insert(Choice(files: chosen, format: format, combine: order != nil, size: size, name: name(of: current)), at: place)
+    isOrdered = false
     place += 1
     batches[0].files.removeFirst(current.count)
     if batches[0].files.isEmpty { batches.removeFirst() }
@@ -196,6 +206,7 @@ struct Plan: Equatable, Sendable {
     batches = [Batch(choice.files)]
     (place, reopened) = (index, index)
     if choice.files.count > 1 { isForAll = true }
+    isOrdered = choice.combine
     update()
   }
 
@@ -209,6 +220,7 @@ struct Plan: Equatable, Sendable {
     current = batch.map { isForAll ? $0.files : [$0.files[0]] } ?? []
     formats = shared(by: current)
     isMixed = Set(current.map { sorts[sort[$0]].kind }).count > 1
+    canCombine = canCombine(current)
     let known = currentMeasures
     canResize = !known.isEmpty && known.count == current.count && !Sizing.units(for: known).isEmpty
     let isStarted = batch.map { $0.files.count < $0.size } ?? false

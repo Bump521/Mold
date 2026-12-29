@@ -30,26 +30,29 @@ public enum Group: String, Codable, CaseIterable, Sendable {
 
 public struct Options: Codable, Sendable {
   public var quality: Double   // 0...1, default 0.85. Lossy images, audio and video
-  public var combine: Bool     // default false. With target "pdf": merge everything into one PDF
+  public var combine: Bool     // default false. With target "pdf": everything into one PDF, in the order given
 }
 
 public struct FileInfo: Hashable, Sendable {
   public let group: Group?     // nil for a folder, and for a file the engine doesn't know
   public let isFolder: Bool
   public let targets: [Target] // the file's own kind first
+  public let canCombine: Bool  // it can go into one PDF with other files
+  public let measure: Measure? // nil when it can't be brought to a size
 }
 
 public struct Request: Hashable, Sendable {
   public var files: [URL]
   public var target: String    // the id of a Target
-  public var combine: Bool     // default false. With target "pdf": merge these files into one PDF
+  public var combine: Bool     // default false. With target "pdf": these files into one PDF, in the order given
+  public var size: Size?       // default nil. Brings the files to a size instead, and ignores the target
 }
 
 public enum Event: Sendable {
   case started(source: URL)
   case progress(source: URL, fraction: Double)          // 0...1; only for some jobs
   case finished(source: URL, outputs: [URL])            // one or more files, or one folder
-  case failed(source: URL, message: String)             // message can be shown to a person
+  case failed(source: URL, message: String)             // message can be shown to a person. For `combine`, source is the file to blame
   case done(succeeded: Int, failed: Int)                // always last, unless cancelled
 }
 
@@ -61,6 +64,10 @@ public enum Mold {
 
   /// Formats that EVERY given file can become. Also for off the main thread.
   public static func targets(for files: [URL]) -> [Target]
+
+  /// Whether the files can become one PDF: two or more, each a PDF or able to become one.
+  /// Costs the same as `targets`.
+  public static func canCombine(_ files: [URL]) -> Bool
 
   /// Several formats in one conversion. Starts at once. Stop iterating (or cancel
   /// the task) to cancel the work.
@@ -158,7 +165,7 @@ failed, 2 bad arguments. SIGINT and SIGTERM cancel cleanly.
 - One bad file does not stop the others. Files run in parallel, so events for
   different sources interleave.
 - No network access.
-- A file's own format is not offered as a target.
+- A file's own format is not offered as a target. PDFs can still be combined: ask `canCombine`, not `targets`.
 - `targets` lists the formats of the file's own kind first. The wheel relies on it.
 - `targets` only lists what this Mac can do right now, including whether FFmpeg
   was found.
@@ -170,13 +177,14 @@ A request is split into **jobs**. Each job gives one result:
 - Archive targets (`zip`, `tar.gz`, ...) with ordinary files or folders: all of
   them go into ONE archive, which is one job.
 - Archive targets with archive inputs: each archive is repacked separately.
-- `pdf` with `combine`: one merged PDF, which is one job.
-- Everything else: one job for each input.
+- `pdf` with `combine` and two or more files: one PDF, "<first file's name> combined.pdf",
+  which is one job. See below. With one file, `combine` changes nothing.
+- Everything else: one job for each input. That goes for a request with a size too.
 
 Each request follows these rules by itself, so two requests for `zip` make two
 archives. All requests share one queue: the number of jobs that run at the same
 time doesn't depend on the number of requests. It is the number of processor
-cores, or 2 when any of the files is a video.
+cores, 4 when any request has a size, or 2 when any of the files is a video.
 
 ## Counting finished work
 
@@ -191,16 +199,33 @@ cores, or 2 when any of the files is a video.
     `archive`, plus 1 if there are any other inputs
   - everything else: the number of files
 - `source` is a URL exactly as it was given. For an archive it is the first
-  input that isn't an archive itself, and for a merged PDF the first input. The
-  other files of that job are never named as a `source`.
-- When one file of an archive or merged PDF can't be read, the whole job fails.
-  The message names the file at fault, which may not be the `source`.
+  input that isn't an archive itself, and for one PDF the first input. Only
+  `failed` for one PDF can name another file of the job: the one to blame.
+- When one file of an archive or one PDF can't be read, the whole job fails.
+  For an archive the message names the file at fault, which may not be the `source`.
 - `source` tells jobs apart only if no file is given twice.
 - `progress` never goes down within a job. Many jobs send none: archives never
   do, and neither do most small conversions. It can reach 1 before `finished`.
-  For a merged PDF it covers all the pages together.
+  For one PDF it covers all the pages together.
 - `done` counts jobs. It is sent once, after all requests, and not after
   cancelling: then the stream just ends.
+
+## Combining into one PDF
+
+- Takes any mix of PDFs, pictures, documents, tables and comics, in exactly the
+  order of the array. A file that is in the list twice is in the PDF twice.
+- `started`, `progress` and `finished` use the first file as `source`. `failed`
+  uses the file to blame, or the first one when no file is (a full disk).
+- One bad file stops the whole job and nothing is saved. A PDF that needs a
+  password counts as bad, and is found before the slow work starts.
+- PDF pages keep their size, turn, crop, links and form fields. A field whose
+  name an earlier file already uses gets a number ("name 2"), so forms don't
+  share their answers.
+- A picture's page has the picture's shape and is as large as fits the paper,
+  on its side for a wide picture. The paper is the first page of the first PDF,
+  or Letter or A4 (by region) without one. All pages of a TIFF are used, and
+  only the first frame of an animation.
+- Each file gets a bookmark with its name, holding the file's own bookmarks.
 
 ## Sandbox
 

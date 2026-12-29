@@ -12,15 +12,26 @@ public struct WheelGeometry: Sendable, Equatable {
   public static let turn = 2 * Double.pi
 
   public var count: Int
+  /// The width of the first slice where it is wider than the others, which then share the rest of the circle evenly.
+  public var lead: Double?
 
-  public init(count: Int) { self.count = max(count, 1) }
+  public init(count: Int, lead: Double? = nil) {
+    self.count = max(count, 1)
+    self.lead = count > 1 ? lead : nil
+  }
 
-  public var width: Double { Self.turn / Double(count) }
+  /// The width of every slice, except of a `lead`.
+  public var width: Double { lead.map { (Self.turn - $0) / Double(count - 1) } ?? Self.turn / Double(count) }
+
+  public func width(_ index: Int) -> Double { index == 0 ? lead ?? width : width }
 
   /// The first slice is centred on 12 o'clock.
-  public var start: Double { -width / 2 }
+  public var start: Double { -width(0) / 2 }
 
-  public func mid(_ index: Int) -> Double { Double(index) * width }
+  /// Where a slice begins, clockwise.
+  public func left(_ index: Int) -> Double { index == 0 ? start : start + width(0) + Double(index - 1) * width }
+
+  public func mid(_ index: Int) -> Double { index == 0 ? 0 : left(index) + width / 2 }
 
   /// How far out labels are centred. Wide slices use the middle of the band. Narrow ones use
   /// their centre of area, a little further out because they taper towards the hole.
@@ -38,7 +49,8 @@ public struct WheelGeometry: Sendable, Equatable {
     var angle = atan2(Double(offset.x), Double(-offset.y)) - start
     angle = angle.truncatingRemainder(dividingBy: Self.turn)
     if angle < 0 { angle += Self.turn }
-    return min(Int(angle / width), count - 1)
+    guard angle >= width(0) else { return 0 }
+    return min(1 + Int((angle - width(0)) / width), count - 1)
   }
 
   /// Where an arrow key leads: round the ring by the shorter way, one slice at a time, or straight
@@ -77,7 +89,7 @@ public struct WheelGeometry: Sendable, Equatable {
         guard distance <= Self.outerRadius - margin else { return false }
         guard count > 1 else { continue }
         let turned = atan2(Double(x), Double(-y)) - mid(index)
-        let away = width / 2 - abs(atan2(sin(turned), cos(turned)))
+        let away = width(index) / 2 - abs(atan2(sin(turned), cos(turned)))
         guard away >= .pi / 2 || distance * sin(away) >= Self.gap / 2 + margin else { return false }
       }
     }
@@ -88,13 +100,13 @@ public struct WheelGeometry: Sendable, Equatable {
   /// shrinks evenly from the far side to its own place at 1, uncovering the other slices.
   /// Gives what shows of each slice, nil for nothing yet.
   func returning(to home: Int, progress: Double) -> [(start: Double, sweep: Double)?] {
-    let cover = (Self.turn - width) / 2 * (1 - WheelMotion.clamp(progress))
+    let cover = (Self.turn - width(home)) / 2 * (1 - WheelMotion.clamp(progress))
     return (0..<count).map { index in
-      let left = start + Double(index) * width
+      let left = left(index), width = width(index)
       guard index != home else { return (left - cover, width + 2 * cover) }
       // Measured clockwise from the right side of `home`.
-      let from = Double((index - home - 1 + count) % count) * width
-      let low = max(from, cover), high = min(from + width, Self.turn - width - cover)
+      let from = left - self.left(home) - self.width(home) + (index < home ? Self.turn : 0)
+      let low = max(from, cover), high = min(from + width, Self.turn - self.width(home) - cover)
       return high - low > 0.02 ? (left + low - from, high - low) : nil
     }
   }
@@ -102,7 +114,7 @@ public struct WheelGeometry: Sendable, Equatable {
   /// All slices together.
   var pieces: Path {
     var path = Path()
-    for index in 0..<count { path.addPath(Self.piece(from: start + Double(index) * width, sweep: width)) }
+    for index in 0..<count { path.addPath(Self.piece(from: left(index), sweep: width(index))) }
     return path
   }
 
@@ -124,7 +136,7 @@ public struct WheelGeometry: Sendable, Equatable {
       path.addArc(center: center, radius: radius, startAngle: .radians(from), endAngle: .radians(to), clockwise: back)
     }
     for index in 0..<count {
-      let a = start + Double(index) * width - .pi / 2, b = a + width
+      let a = left(index) - .pi / 2, b = a + width(index)
       arc(.zero, outer, a + corner, b - corner)
       arc(at(b - corner, outer - c), c, b - corner, b + .pi / 2)
       arc(at(b, outer - length + half), half, b - .pi / 2, b - 1.5 * .pi, back: true)

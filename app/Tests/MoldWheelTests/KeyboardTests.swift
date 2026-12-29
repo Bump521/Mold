@@ -83,7 +83,7 @@ final class Bench {
   }
 
   var check: CGPoint { CGPoint(x: 0, y: CheckPill.frame(isAbove: model.isCaptionAbove).midY) }
-  func place(_ index: Int) -> CGPoint { WheelGeometry.point(angle: WheelGeometry(count: model.slices.count).mid(index), radius: 105) }
+  func place(_ index: Int) -> CGPoint { WheelGeometry.point(angle: model.geometry.mid(index), radius: 105) }
 }
 
 private let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126, tab: UInt16 = 48, escape: UInt16 = 53

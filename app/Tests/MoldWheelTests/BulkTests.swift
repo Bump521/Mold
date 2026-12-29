@@ -10,10 +10,12 @@ final class MixedConverter: Converter, @unchecked Sendable {
   var isHeld = false
   /// Files that can't be read, by their whole name.
   var broken: Set<String> = []
+  /// How big files are, by their ending. Those can be brought to a size.
+  var measures: [String: FileMeasure] = [:]
 
   static let kinds: [String: (kind: String, own: [String])] = [
     "mp3": ("audio", ["wav", "flac", "m4a"]), "png": ("image", ["jpg", "heic", "pdf"]),
-    "stl": ("model", ["obj"]), "": ("folder", []), "xyz": ("", []), "zip": ("archive", ["folder", "tar"]),
+    "pdf": ("document", ["txt"]), "stl": ("model", ["obj"]), "": ("folder", []), "xyz": ("", []), "zip": ("archive", ["folder", "tar"]),
     // These two share nothing, though both are archives.
     "gz": ("archive", ["folder"]), "7z": ("archive", ["iso"]),
     // More than fit on a page.
@@ -25,7 +27,8 @@ final class MixedConverter: Converter, @unchecked Sendable {
     guard let (kind, own) = kinds[file.pathExtension] else { return FileInfo(kind: "", formats: []) }
     func format(_ id: String, _ group: String) -> Format { Format(id: id, title: id.uppercased(), group: group) }
     let packs = kind == "archive" ? [] : ["zip", "tar"]
-    return FileInfo(kind: kind, formats: own.map { format($0, $0 == "pdf" ? "document" : kind) } + packs.map { format($0, "archive") })
+    let formats = own.map { format($0, $0 == "pdf" ? "document" : kind) } + packs.map { format($0, "archive") }
+    return FileInfo(kind: kind, formats: formats, canCombine: own.contains("pdf") || file.pathExtension == "pdf")
   }
 
   static func jobs(_ pick: Pick) -> [[URL]] {
@@ -35,7 +38,13 @@ final class MixedConverter: Converter, @unchecked Sendable {
     return (loose.isEmpty ? [] : [loose]) + pick.files.filter { info($0).kind == "archive" }.map { [$0] }
   }
 
-  func inspect(_ files: [URL]) -> [FileInfo] { files.map(Self.info) }
+  func inspect(_ files: [URL]) -> [FileInfo] {
+    files.map {
+      var info = Self.info($0)
+      info.measure = measures[$0.pathExtension]
+      return info
+    }
+  }
 
   func convert(_ picks: [Pick], into folder: URL, quality: Double) -> AsyncStream<ConvertEvent> {
     self.picks = picks
@@ -54,6 +63,8 @@ final class MixedConverter: Converter, @unchecked Sendable {
     }
   }
 }
+
+private let big = FileMeasure(bytes: 8_400_000, width: 4032, height: 3024, canScale: true)
 
 private func files(_ names: String...) -> [URL] { names.map { URL(filePath: "/tmp/\($0)", directoryHint: .notDirectory) } }
 
@@ -499,6 +510,7 @@ private struct Look: Equatable {
     var reviews = 0, furthest = 0
     converter.isHeld = true
     for round in 0..<60 {
+      converter.measures = round % 2 == 0 ? [:] : ["png": big, "mp3": FileMeasure(bytes: 4_000_000)]
       await open(all)
       // Each page as it was left. The checkbox is no step, and a page is left with it as it is then.
       var looks: [Look] = []
@@ -507,7 +519,11 @@ private struct Look: Equatable {
         let open = m.slices.indices.filter {
           // Round to the first page is a way back as well.
           if case .more(let next) = m.slices[$0].action { return !isFirst(next) }
-          return m.slices[$0].isEnabled && m.slices[$0].action != .convertAll
+          switch m.slices[$0].action {
+          // These change the page, and are no steps.
+          case .place, .turn, .size(.digit), .size(.delete), .convertAll: return false
+          default: return m.slices[$0].isEnabled
+          }
         }
         guard let index = open.randomElement() else { break }
         let look = Look(m)
@@ -519,7 +535,9 @@ private struct Look: Equatable {
           #expect(Look(m) == look)
           break
         }
-        #expect((1...WheelModel.maxSlices).contains(m.slices.count))
+        // The number pad is a clock.
+        let isPad = m.slices.first?.action == .size(.go)
+        #expect(isPad ? m.slices.count == 12 : (1...WheelModel.maxSlices).contains(m.slices.count))
         looks.append(look)
         if case .review = m.page { reviews += 1 }
       }
@@ -577,7 +595,7 @@ private struct Look: Equatable {
   @Test func onePDFInAPlan() async throws {
     converter.isHeld = true
     await open(mixed)
-    try press("By Kind", "WAV", "One PDF")
+    try press("By Kind", "WAV", "One PDF", "Combine")
     #expect(details == [nil, "WAV", "One PDF"])
     try press("Convert")
     #expect(m.caption == "5 files to 2 formats" && converter.picks.map(\.combine) == [false, true])
@@ -596,8 +614,85 @@ private struct Look: Equatable {
 
   @Test func onePDFAloneIsNamed() async throws {
     await open(files("a.png", "b.png"))
-    try press("One PDF")
+    try press("One PDF", "Combine")
     #expect(m.caption == "2 files to one PDF")
+  }
+
+  // MARK: With Resize and One PDF
+
+  @Test func everythingStandsOnOnePage() async throws {
+    converter.measures = ["png": big, "pdf": FileMeasure(bytes: 4_000_000)]
+    await open(files("a.png", "b.pdf", "c.png", "d.pdf", "e.png"))
+    #expect(titles == ["By Kind", "ZIP", "TAR", "One PDF", "Resize"])
+    m.toggleAppliesToAll()
+    #expect(titles == ["JPG", "HEIC", "PDF", "ZIP", "TAR", "Resize", "Skip"])
+    try press("JPG")
+    m.toggleAppliesToAll()
+    #expect(m.caption == "4 files left" && titles == ["By Kind", "ZIP", "TAR", "One PDF", "Resize", "Skip"])
+    // By kind there is more room for the kind itself.
+    try press("By Kind")
+    #expect(m.caption == "2 document files" && titles == ["TXT", "ZIP", "TAR", "One PDF", "Resize", "Skip"])
+    try press("Skip")
+    #expect(m.caption == "2 image files" && titles == ["JPG", "HEIC", "PDF", "One PDF", "ZIP", "TAR", "Resize", "Skip"])
+  }
+
+  /// The kinds asked for least make room for the files' own formats.
+  @Test func archivesGoBehindMoreFirst() async throws {
+    converter.measures = ["png": big, "srt": big]
+    await open(files("a.srt", "b.png"))
+    m.toggleAppliesToAll()
+    #expect(titles == ["SUB0", "SUB1", "SUB2", "SUB3", "Archive", "Resize", "Skip", "More"])
+    let list = (0..<9).map { Format(id: "i\($0)", title: "I\($0)", group: "image") }
+      + ["pdf", "txt"].map { Format(id: $0, title: $0.uppercased(), group: "document") }
+      + ["zip", "tar"].map { Format(id: $0, title: $0.uppercased(), group: "archive") }
+    let engine = SizingConverter(Dictionary(uniqueKeysWithValues: five.map { ($0, big) }), list: list), other = model(engine)
+    other.load(five)
+    await settle { other.page == .formats(group: nil, offset: 0) }
+    #expect(other.slices.map(\.title) == ["I0", "I1", "I2", "I3", "One PDF", "Document", "Resize", "More"])
+    other.toggleAppliesToAll()
+    #expect(other.slices.map(\.title) == ["I0", "I1", "I2", "I3", "Document", "Resize", "Skip", "More"])
+    other.press(7)
+    #expect(other.slices.suffix(2).map(\.title) == ["Archive", "More"])
+  }
+
+  @Test func eachFileGetsItsOwnSize() async throws {
+    converter.isHeld = true
+    converter.measures = ["png": big, "mp3": FileMeasure(bytes: 40_000_000)]
+    await open(files("a.png", "b.png", "c.mp3"))
+    m.toggleAppliesToAll()
+    try press("Resize")
+    #expect(m.appliesToAll == nil && !m.showsCheck, "the question was about the format page")
+    try press("px wide", "1920 px")
+    #expect(m.caption == "b.png" && m.position == "2 of 3")
+    try press("JPG", "Resize", "MB", "25 MB")
+    #expect(titles == ["Convert", "a.png", "b.png", "c.mp3"] && details == [nil, "1920 px wide", "JPG", "under 25 MB"])
+    #expect(m.caption == "3 files to 3 formats and sizes")
+    // Made again, it comes back to its place.
+    try press("a.png", "Resize", "%", "50%")
+    #expect(details == [nil, "50%", "JPG", "under 25 MB"] && m.returnedTo == 1)
+    try press("Convert")
+    #expect(converter.picks.map(\.size) == [.percent(50), nil, .bytes(25_000_000)] && converter.picks.map(\.files.count) == [1, 1, 1])
+  }
+
+  /// The order belongs to the choice, however many PDFs are made.
+  @Test func onePDFKeepsItsOrderInTheReview() async throws {
+    converter.isHeld = true
+    await open(files("a.png", "b.png", "x.pdf", "y.pdf", "s.mp3"))
+    try press("By Kind", "One PDF")
+    #expect(m.orderPage.order.items.map(\.name) == ["a.png", "b.png"] && m.pageTitle == "Order of 2 image files")
+    m.moveFile(1, to: 0)
+    try press("Combine", "One PDF")
+    m.moveFile(1, to: 0)
+    try press("Combine", "WAV")
+    #expect(details == [nil, "One PDF", "One PDF", "WAV"])
+    try press("2 image files", "One PDF")
+    #expect(m.orderPage.order.items.map(\.name) == ["b.png", "a.png"])
+    try press("Combine", "Convert")
+    #expect(converter.picks.map { $0.files.map(\.lastPathComponent) } == [["b.png", "a.png"], ["y.pdf", "x.pdf"], ["s.mp3"]])
+    #expect(converter.picks.map(\.combine) == [true, true, false])
+    converter.send?.yield(.failed(source: files("x.pdf")[0], message: "This file is protected"))
+    await settle { !m.failures.isEmpty }
+    #expect(m.failures[0].reason == "x.pdf: This file is protected")
   }
 
   /// The message of an archive names the bad file itself, so the first file's name would only mislead.

@@ -4,6 +4,7 @@ import MoldEngine
 let usage = """
   mold-cli targets <files...>
   mold-cli convert <files...> --to <format> --out <folder> [--quality 0-1] [--combine]
+    --combine  with --to pdf: all files in one PDF, in the order given
   mold-cli measure <files...>
   mold-cli resize <files...> --out <folder> [--quality 0-1] with one of
     --max-bytes <n> | --width <pixels> | --height <pixels> | --percent <n>

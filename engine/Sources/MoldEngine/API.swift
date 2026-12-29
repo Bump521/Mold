@@ -13,7 +13,7 @@ public struct Target: Codable, Hashable, Identifiable, Sendable {
 public struct Options: Codable, Sendable {
   /// 0...1. Used by lossy images, audio and video.
   public var quality: Double
-  /// With target "pdf": merge every input into one PDF.
+  /// With target "pdf": every input into one PDF, in the order given.
   public var combine: Bool
 
   public init(quality: Double = 0.85, combine: Bool = false) {
@@ -29,6 +29,8 @@ public struct FileInfo: Hashable, Sendable {
   public let isFolder: Bool
   /// The formats of the file's own kind come first.
   public let targets: [Target]
+  /// It can go into one PDF with other files.
+  public let canCombine: Bool
   /// nil when the file can't be brought to a size.
   public let measure: Measure?
 }
@@ -67,18 +69,17 @@ public enum Mold {
   public static func inspect(_ files: [URL]) -> [FileInfo] {
     files.concurrentMap { file in
       let source = Source(file)
-      let targets = Routes.targets(for: source).compactMap(Formats.target)
-      return FileInfo(group: source.group, isFolder: source.isFolder, targets: targets, measure: measure(source))
+      let targets = Routes.targets(for: source)
+      return FileInfo(
+        group: source.group, isFolder: source.isFolder, targets: targets.compactMap(Formats.target),
+        canCombine: Routes.canCombine(source, targets), measure: measure(source))
     }
   }
 
   /// Formats that every given file can become.
   public static func targets(for files: [URL]) -> [Target] {
-    let infos = inspect(files)
-    return infos.dropFirst().reduce(infos.first?.targets ?? []) { shared, next in
-      let other = Set(next.targets)
-      return shared.filter(other.contains)
-    }
+    let each = files.concurrentMap { Routes.targets(for: Source($0)) }
+    return each.dropFirst().reduce(each.first ?? []) { shared, next in shared.filter(Set(next).contains) }.compactMap(Formats.target)
   }
 
   /// One request, for when everything becomes the same format.
@@ -86,6 +87,11 @@ public enum Mold {
     _ files: [URL], to target: String, into folder: URL, options: Options = Options()
   ) -> AsyncStream<Event> {
     convert([Request(files: files, target: target, combine: options.combine)], into: folder, quality: options.quality)
+  }
+
+  /// Whether the files can become one PDF: two or more, each a PDF or able to become one.
+  public static func canCombine(_ files: [URL]) -> Bool {
+    files.count > 1 && files.concurrentMap { Routes.canCombine(Source($0)) }.allSatisfy(\.self)
   }
 
   /// Starts at once. Stop iterating (or cancel the task) to cancel the work.
@@ -105,8 +111,8 @@ public enum Mold {
 
   /// What gives one result: a file by itself, or all the files of one archive or merged PDF.
   private struct Piece {
-    /// Stands for the piece in events, exactly as the caller gave it.
-    let source: URL
+    /// Exactly as the caller gave them, for events. The first one stands for the piece.
+    let files: [URL]
     let inputs: [Source]
     let target: String
     let size: Size?
@@ -117,7 +123,7 @@ public enum Mold {
     let options = Options(quality: quality, combine: request.combine)
     let files = request.files.concurrentMap { (url: $0, source: Source($0.standardizedFileURL)) }
     func piece(_ files: [(url: URL, source: Source)]) -> Piece {
-      Piece(source: files[0].url, inputs: files.map(\.source), target: request.target, size: request.size, options: options)
+      Piece(files: files.map(\.url), inputs: files.map(\.source), target: request.target, size: request.size, options: options)
     }
     if request.size != nil { return files.map { piece([$0]) } }
     if Formats.archiveOutputs.contains(request.target), request.target != "folder" {
@@ -156,7 +162,7 @@ public enum Mold {
   private static func runJob(
     _ piece: Piece, _ folder: URL, _ emit: @escaping @Sendable (Event) -> Bool
   ) async -> Bool {
-    let lead = piece.source
+    let lead = piece.files[0]
     let job = Job(options: piece.options) { _ = emit(.progress(source: lead, fraction: $0)) }
     return await withTaskCancellationHandler {
       await withCheckedContinuation { reply in
@@ -174,7 +180,11 @@ public enum Mold {
               reply.resume(returning: true)
             } catch {
               if !job.isCancelled {
-                _ = emit(.failed(source: lead, message: Failure.message(for: error, piece.inputs[0])))
+                // For one PDF the file to blame is known. The first one stands for the whole job otherwise.
+                let at = piece.inputs.count > 1 ? piece.inputs.firstIndex { $0.url == job.blamed?.url } ?? 0 : 0
+                let message = Failure.message(for: error, piece.inputs[at])
+                // A full disk is no file's fault.
+                _ = emit(.failed(source: message == Failure.noSpace.message ? lead : piece.files[at], message: message))
               }
               reply.resume(returning: false)
             }

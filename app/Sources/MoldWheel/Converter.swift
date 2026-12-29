@@ -55,12 +55,15 @@ public struct FileInfo: Hashable, Sendable {
   public var kind: String
   /// The formats of the file's own kind come first.
   public var formats: [Format]
+  /// Its pages can go into one PDF with those of other files. A PDF can do that too.
+  public var canCombine: Bool
   /// nil when the file can't be brought to a size.
   public var measure: FileMeasure?
 
-  public init(kind: String, formats: [Format], measure: FileMeasure? = nil) {
+  public init(kind: String, formats: [Format], canCombine: Bool? = nil, measure: FileMeasure? = nil) {
     self.kind = kind
     self.formats = formats
+    self.canCombine = canCombine ?? formats.contains { $0.id == "pdf" }
     self.measure = measure
   }
 }
@@ -69,7 +72,7 @@ public struct FileInfo: Hashable, Sendable {
 public struct Pick: Hashable, Sendable {
   public var files: [URL]
   public var format: Format
-  /// All of them go into one PDF.
+  /// All of them go into one PDF, in this order.
   public var combine: Bool
   /// The files are brought to this size and keep their own format. `format` only has a title then.
   public var size: FileSize?

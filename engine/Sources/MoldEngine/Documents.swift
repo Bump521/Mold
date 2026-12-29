@@ -143,7 +143,7 @@ enum Documents {
     return try NSAttributedString(url: rtf, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil)
   }
 
-  private static func openPDF(_ s: Source) throws -> PDFDocument {
+  static func openPDF(_ s: Source) throws -> PDFDocument {
     guard let pdf = PDFDocument(url: s.url) else { throw Failure("\(s.name) is damaged or isn't a PDF.") }
     if pdf.isLocked { throw Failure("\(s.name) is locked with a password. Save a copy without the password, then convert that.") }
     guard pdf.pageCount > 0 else { throw Failure("\(s.name) has no pages.") }
@@ -200,9 +200,10 @@ enum Documents {
 
   // MARK: Writing PDF
 
+  static var paper: CGSize { Locale.current.measurementSystem == .us ? CGSize(width: 612, height: 792) : CGSize(width: 595, height: 842) }
+
   static func writePDF(_ text: NSAttributedString, to url: URL, job: Job) throws {
-    var paper = CGRect(x: 0, y: 0, width: 612, height: 792)
-    if Locale.current.measurementSystem != .us { paper.size = CGSize(width: 595, height: 842) }
+    var paper = CGRect(origin: .zero, size: paper)
     let area = paper.insetBy(dx: 60, dy: 60)
     let storage = NSTextStorage(attributedString: text), layout = NSLayoutManager()
     storage.addLayoutManager(layout)
@@ -233,22 +234,6 @@ enum Documents {
     let file = job.temp("html")
     try forSystem(html).write(to: file, atomically: true, encoding: .utf8)
     try writePDF(rich((file, "html"), s, job), to: url, job: job)
-  }
-
-  static func mergePDF(_ inputs: [Source], job: Job) throws -> [Output] {
-    let merged = PDFDocument()
-    for (n, s) in inputs.enumerated() {
-      try job.part(n, of: inputs.count) {
-        try job.check()
-        var part = s.url
-        if s.format != "pdf" { part = try Routes.convert([s], to: "pdf", job: job)[0].file }
-        let pdf = try openPDF(Source(part, madeFrom: s))
-        for i in 0..<pdf.pageCount { if let page = pdf.page(at: i) { merged.insert(page, at: merged.pageCount) } }
-      }
-    }
-    let out = job.temp("pdf")
-    guard merged.write(to: out) else { throw Failure("Mold couldn't create the PDF.") }
-    return [Output(file: out, stem: inputs[0].stem + " merged", ext: "pdf")]
   }
 
   // MARK: EPUB and PowerPoint

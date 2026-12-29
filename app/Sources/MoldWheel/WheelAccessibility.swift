@@ -25,18 +25,29 @@ private struct WheelElements: View {
 
   var body: some View {
     let slices = model.slices
-    let geometry = WheelGeometry(count: slices.count)
+    let geometry = model.geometry
     ZStack {
-      ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
+      ForEach(slices.indices.map { ($0, model.elementID($0)) }, id: \.1) { index, _ in
+        let slice = slices[index]
         let label = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
         // The box round a narrow slice reaches over its neighbours, so on the number pad it is a spot round the digit.
-        let place = slices.count > WheelModel.maxSlices
-          ? AnyShape(Spot(center: label)) : AnyShape(Piece(start: geometry.start + Double(index) * geometry.width, sweep: geometry.width, scale: 1))
+        let place = slices.first?.action == .size(.go)
+          ? AnyShape(Spot(center: label)) : AnyShape(Piece(start: geometry.left(index), sweep: geometry.width(index), scale: 1))
         let frame = place.path(in: .zero).boundingRect
+        let file = model.place(at: index).map { (place: $0, item: model.orderPage.order.items[$0]) }
+        let value = file.map { model.orderPage.order.spoken($0.place) } ?? slice.spokenValue
         Button(slice.title) { act { model.press(index) } }
-          .accessibilityLabel(slice.spokenTitle)
-          .accessibilityValue(slice.spokenValue ?? "", isEnabled: slice.spokenValue != nil)
-          .accessibilityAddTraits(slice.isOn ? .isSelected : [])
+          .accessibilityLabel(file?.item.name ?? slice.spokenTitle)
+          .accessibilityValue(value ?? "", isEnabled: value != nil)
+          .accessibilityAddTraits(slice.isOn || (file != nil && file?.item.id == model.orderPage.order.lifted?.id) ? .isSelected : [])
+          .accessibilityActions {
+            if let file {
+              // SwiftUI hands them over last one first.
+              ForEach(model.orderPage.order.ways(from: file.place).reversed(), id: \.title) { way in
+                Button(way.title) { act { model.moveFile(file.place, to: way.place) } }
+              }
+            }
+          }
           .disabled(!slice.isEnabled)
           .frame(width: WheelView.ring, height: WheelView.ring)
           .contentShape(.accessibility, place)
@@ -139,8 +150,8 @@ extension WheelModel {
 @MainActor
 final class WheelSpeaker {
   private struct Moment: Sendable {
-    var turn: Int, run: Int, page: WheelModel.Page, title: String, news: String?, note: String?, typed: String, ending: String, isOpen: Bool
-    var place: String?, caption: String?, isForAll: Bool?
+    var turn: Int, run: Int, page: WheelModel.Page, title: String, news: String?, note: String?, ending: String, isOpen: Bool
+    var place: String?, caption: String?, isForAll: Bool?, typed: String, moves: Int, move: String
 
     @MainActor init(_ model: WheelModel) {
       turn = model.turn
@@ -150,6 +161,8 @@ final class WheelSpeaker {
       news = model.news
       note = model.note
       typed = model.sizing.typed
+      moves = model.orderPage.order.moves
+      move = model.orderPage.order.news
       ending = model.wasStopped ? "Conversion stopped" : model.outputs.isEmpty ? "Conversion failed" : "Conversion finished"
       isOpen = model.isOpen
       place = model.place
@@ -198,6 +211,8 @@ final class WheelSpeaker {
       let hasEnded = now.page == .done && now.run != shownRun
       let title = hasEnded ? now.ending : now.title
       say([title, now.news].compactMap(\.self).joined(separator: ". "), hasEnded ? .high : .medium)
+    } else if now.moves != last.moves, now.page == .order {
+      say(now.move, .high)
     }
   }
 }

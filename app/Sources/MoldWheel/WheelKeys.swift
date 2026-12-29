@@ -39,7 +39,7 @@ extension WheelModel {
     var arrow = arrow
     if isCheckHighlighted, arrow == (isCaptionAbove ? .down : .up) { arrow = isCaptionAbove ? .up : .down }
     let enabled = slices.map(\.isEnabled)
-    let index = WheelGeometry(count: enabled.count).slice(from: highlighted, toward: arrow.angle, enabled: enabled)
+    let index = geometry.slice(from: highlighted, toward: arrow.angle, enabled: enabled)
     if highlighted != index { highlighted = index }
   }
 

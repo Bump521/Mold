@@ -11,6 +11,8 @@ public struct Slice: Identifiable, Equatable, Sendable {
     /// changing one of the choices on the review page, and starting.
     case byKind, skip, choice(Int), convertAll
     case size(SizeStep)
+    /// On the order page: makes the PDF, a file's place, and more files.
+    case join, place(Int), turn(Int)
     case show, copy, another, startOver
     case errors, error(Failure), copyErrors
   }
@@ -41,7 +43,7 @@ public struct Slice: Identifiable, Equatable, Sendable {
 public struct Failure: Equatable, Sendable {
   public let file: URL
   public let message: String
-  /// It was to become one archive or PDF with others. The message names the file to blame, which may not be this one.
+  /// It was to go into one archive with others. The message names the file to blame, which may not be this one.
   public let isShared: Bool
 
   public init(file: URL, message: String, isShared: Bool = false) {
@@ -78,7 +80,7 @@ public protocol WheelHost: AnyObject {
 public final class WheelModel {
   public enum Page: Equatable, Sendable {
     case home, quality, settings, shortcuts
-    case reading, formats(group: String?, offset: Int)
+    case reading, formats(group: String?, offset: Int), order
     /// Every choice made for several files, before they are converted.
     case review(offset: Int)
     case size(SizePage)
@@ -102,7 +104,7 @@ public final class WheelModel {
   private static let fewestOwn = 4
   public let settings = WheelSettings()
 
-  public private(set) var page: Page = .home
+  public private(set) var page: Page = .home { didSet { if page != .order { leaveOrder() } } }
   /// Changes on every page turn, so the view can replay the sweep.
   public private(set) var turn = 0
   /// Set when the last page turn went back, or returned to the review with a choice that was changed: the
@@ -114,6 +116,7 @@ public final class WheelModel {
   /// Which file becomes what.
   private(set) var plan = Plan()
   var sizing = Sizing()
+  let orderPage = OrderPage()
   /// What the conversion on show has saved, growing as each file is done.
   public private(set) var outputs: [URL] = []
   public private(set) var failures: [Failure] = []
@@ -225,6 +228,8 @@ public final class WheelModel {
       []
     case .formats(let group, let offset):
       formatSlices(group: group, offset: offset)
+    case .order:
+      orderSlices
     case .done:
       doneSlices
     }
@@ -277,11 +282,13 @@ public final class WheelModel {
     return (.review(offset: shown.lowerBound), choice - shown.lowerBound + (isFirst ? 1 : 0))
   }
 
+  private let onePDF = Slice("One PDF", nil, .combine)
+  /// Also for PDFs, which can't become a PDF by themselves.
+  private static let pdf = Format(id: "pdf", title: "PDF", group: "document")
+
   private var entries: [Slice] {
     var list = formats.map { Slice($0.title, nil, .format($0)) }
-    if plan.current.count > 1, let pdf = formats.firstIndex(where: { $0.id == "pdf" }) {
-      list.insert(Slice("One PDF", nil, .combine), at: pdf + 1)
-    }
+    if plan.canCombine { list.insert(onePDF, at: formats.firstIndex { $0.id == "pdf" }.map { $0 + 1 } ?? list.count) }
     return list
   }
 
@@ -300,21 +307,22 @@ public final class WheelModel {
     let own = all.filter { Self.group(of: $0) == kinds[0] }
     var others = kinds.dropFirst().map { name in
       let members = all.filter { Self.group(of: $0) == name }
-      return members.count == 1 ? members[0] : Slice(Self.groupTitle(name), nil, .group(name))
+      return (kind: name, slice: members.count == 1 ? members[0] : Slice(Self.groupTitle(name), nil, .group(name)))
     }
-    // With too many kinds to stand beside a format and More, they are paged like the formats.
-    guard byKind.count + others.count + last.count < Self.maxSlices - 1 else {
-      return paged(own + others, after: byKind, then: last, offset: offset, page: page)
-    }
-    // With little room left for the file's own kind, the kinds asked for least go behind More.
-    var moved: [Slice] = []
+    // The kinds asked for least go behind More if there would be little room left for the file's own kind.
+    let onePDF = plan.canCombine ? [onePDF] : []
+    var later: [Slice] = []
     for name in ["archive", "document"] {
-      guard Self.maxSlices - 1 - byKind.count - others.count - last.count < min(own.count, Self.fewestOwn) else { break }
-      if let at = kinds.dropFirst().firstIndex(of: name) {
-        moved.append(others.remove(at: at - 1 - moved.count))
-      }
+      let room = Self.maxSlices - 1 - byKind.count - onePDF.count - others.count - last.count
+      guard room < min(own.count, Self.fewestOwn), let at = others.firstIndex(where: { $0.kind == name }) else { continue }
+      later.insert(others.remove(at: at).slice, at: 0)
     }
-    return paged(own + moved, after: byKind, then: others + last, offset: offset, page: page)
+    let first = onePDF + others.map(\.slice) + last
+    // With too many kinds to stand beside a format and More, they are paged like the formats.
+    guard byKind.count + first.count < Self.maxSlices - 1 else {
+      return paged(own + others.map(\.slice) + later, after: byKind, then: onePDF + last, offset: offset, page: page)
+    }
+    return paged(own + later, after: byKind, then: first, offset: offset, page: page)
   }
 
   /// A page of `list`, with a last slice that opens the next page. The slices in `leading` and `others` are on
@@ -342,7 +350,6 @@ public final class WheelModel {
   private static func group(of slice: Slice) -> String? {
     switch slice.action {
     case .format(let format): format.group
-    case .combine: "document"
     default: nil
     }
   }
@@ -362,6 +369,7 @@ public final class WheelModel {
     case .formats(nil, let offset): offset == 0 ? "Formats for \(plan.caption)" : "More formats for \(plan.caption)"
     case .formats(let group?, let offset):
       offset == 0 ? "\(Self.groupTitle(group)) formats" : "More \(group == "model" ? "3D" : group) formats"
+    case .order: "Order of \(plan.caption)"
     case .converting: "Converting \(job.files) to \(job.target)"
     case .review(let offset): offset == 0 ? "Review" : "More choices"
     case .size(let page): sizeTitle(page)
@@ -377,7 +385,7 @@ public final class WheelModel {
     // Also while the green closes the circle: the click ends that and shows the results, as stopping does.
     case .converting: .stop
     case .done: .close
-    case .quality, .settings, .shortcuts, .reading, .formats, .review, .size, .errors: trail.isEmpty ? .close : .back
+    case .quality, .settings, .shortcuts, .reading, .formats, .order, .review, .size, .errors: trail.isEmpty ? .close : .back
     }
   }
 
@@ -393,6 +401,7 @@ public final class WheelModel {
     case .size: return sizePrompt?.spoken
     case .reading: return selection
     case .formats: return plan.caption
+    case .order: return pointedFile?.name ?? "Drag files into order"
     case .converting: return "\(job.files) to \(job.target)"
     case .done: return result
     }
@@ -429,7 +438,8 @@ public final class WheelModel {
     if wasStopped { return "\(converted.saved) of \(converted.total) saved\(failed)" }
     if outputs.isEmpty {
       if failures.count > 1 { return "\(failures.count) files failed" }
-      return failures.first?.message ?? "Nothing was converted"
+      // One PDF fails because of any one of its files.
+      return failures.first.map { converted.files.count > 1 ? $0.reason : $0.message } ?? "Nothing was converted"
     }
     if !failures.isEmpty { return "\(outputs.count) saved to \(converted.folder)\(failed)" }
     if let outcome { return "\(outcome), saved to \(converted.folder)" }
@@ -568,7 +578,12 @@ public final class WheelModel {
         enter(next, from: index)
       }
     case .format(let format): choose(format, from: index)
-    case .combine: choose(formats.first { $0.id == "pdf" }, combine: true, from: index)
+    case .combine:
+      prepareOrder()
+      enter(.order, from: index)
+    case .join: choose(Self.pdf, combining: orderPage.order.files, from: index)
+    case .place(let place): pickUpOrPutDown(place)
+    case .turn(let way): turnFiles(way)
     case .size(let step): take(step, from: index)
     case .skip: choose(nil, from: index)
     case .byKind:
@@ -626,6 +641,7 @@ public final class WheelModel {
   /// Esc or a click in the hole: one step back, then close.
   public func back() {
     note = nil
+    if isCarrying { return putBack() }
     switch page {
     // The conversion itself turns the page, once it knows what was saved.
     case .converting: work?.cancel()
@@ -638,10 +654,11 @@ public final class WheelModel {
 
   /// `offset` is measured from the centre of the hole.
   public func highlight(at offset: CGPoint) {
+    if isCarrying { return carry(to: offset) }
     let isOnCheck = appliesToAll != nil && CheckPill.contains(offset, isAbove: isCaptionAbove)
     if isCheckHighlighted != isOnCheck { isCheckHighlighted = isOnCheck }
     let slices = slices
-    let index = slices.isEmpty ? nil : WheelGeometry(count: slices.count).slice(at: offset)
+    let index = slices.isEmpty ? nil : WheelGeometry(for: slices).slice(at: offset)
     let enabled = index.flatMap { slices[$0].isEnabled ? $0 : nil }
     if highlighted != enabled { highlighted = enabled }
   }
@@ -653,9 +670,10 @@ public final class WheelModel {
   }
 
   /// The one way from a picked format into the plan, and on to the next question. No format leaves the files out.
-  func choose(_ format: Format?, combine: Bool = false, size: FileSize? = nil, from index: Int) {
+  /// `combining` has the current files in the order they get in one PDF.
+  func choose(_ format: Format?, combining order: [URL]? = nil, size: FileSize? = nil, from index: Int) {
     var next = plan
-    next.choose(format, combine: combine, size: size)
+    next.choose(format, combining: order, size: size)
     if !next.isDecided {
       enter(.formats(group: nil, offset: 0), from: index, with: next)
     } else if let choice = next.reopened {
@@ -684,6 +702,8 @@ public final class WheelModel {
     let files = files, folderName = folderName
     let stream = converter.convert(decided.picks, into: folder, quality: quality)
     var tally = Tally(decided.results)
+    // One PDF fails with the file to blame, an archive with its first one.
+    let combined = Set(decided.picks.filter(\.combine).flatMap(\.files))
     work = Task {
       // Stopping ends the stream, but what was saved just before that still arrives.
       for await event in stream {
@@ -691,7 +711,7 @@ public final class WheelModel {
         switch event {
         case .progress: break
         case .finished(_, let urls): outputs += urls
-        case .failed(let source, let message): failures.append(Failure(file: source, message: message, isShared: tally.isShared(source)))
+        case .failed(let source, let message): failures.append(Failure(file: source, message: message, isShared: tally.isShared(source) && !combined.contains(source)))
         }
         if progress != tally.progress { progress = tally.progress }
       }

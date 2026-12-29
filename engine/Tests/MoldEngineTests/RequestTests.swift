@@ -117,7 +117,7 @@ struct RequestTests {
     let r = await convert([
       Request(files: pages, target: "pdf", combine: true), Request(files: [single], target: "pdf"), Request(files: [other], target: "jpg"),
     ])
-    #expect(r.names == ["page 0 merged.pdf", "single.pdf", "other.jpg"] && r.done == [[3, 0]])
+    #expect(r.names == ["page 0 combined.pdf", "single.pdf", "other.jpg"] && r.done == [[3, 0]])
     #expect(try PDFDocument(url: #require(r.outputs[pages[0]]?.first))?.pageCount == 4)
   }
 
@@ -144,7 +144,9 @@ struct RequestTests {
   }
 
   @Test func stoppingKeepsWhatIsFinished() async throws {
-    let files = try (0..<200).map { try picture("\($0).png", side: 300) }
+    // Large enough that they can't all be done before the test gets to stop them, however busy the Mac is.
+    let one = try picture("one.png", side: 1500), files = (0..<200).map { folder.appendingPathComponent("\($0).png") }
+    for file in files { try FileManager.default.copyItem(at: one, to: file) }
     let r = await convert([
       Request(files: Array(files[..<80]), target: "jpg"), Request(files: Array(files[80..<160]), target: "tiff"),
       Request(files: Array(files[160...]), target: "zip"),
@@ -154,6 +156,20 @@ struct RequestTests {
     // The conversions that were cut off need a moment to clear up.
     for _ in 0..<200 where saved() != r.names { try await Task.sleep(for: .milliseconds(10)) }
     #expect(saved() == r.names)
+  }
+
+  /// Sizes, formats and one PDF side by side. The file to blame is named as it was given.
+  @Test func sizesAndOnePDFBesideFormats() async throws {
+    let a = try picture("a.png"), b = try picture("b.png"), note = try file("n.md", "# Hi\n"), sound = try file("deep/s.xyz", "\0")
+    let odd = folder.appendingPathComponent("deep/../b.png"), bad = folder.appendingPathComponent("deep/../deep/s.xyz")
+    let infos = Mold.inspect([a, note, sound])
+    #expect(infos.map(\.canCombine) == [true, true, false] && infos.map { $0.measure?.width } == [20, nil, nil])
+    let r = await convert([
+      Request(files: [a, odd], size: .percent(50)), Request(files: [note, odd], target: "pdf", combine: true),
+      Request(files: [note, bad], target: "pdf", combine: true), Request(files: [note], target: "html"),
+    ])
+    #expect(r.names == ["a 50%.png", "b 50%.png", "n combined.pdf", "n.html"] && r.done == [[4, 1]])
+    #expect(r.outputs[odd]?.count == 1 && Array(r.errors.keys) == [bad], "\(sound.lastPathComponent) stopped its PDF")
   }
 
   @Test func oneBadFileStopsNothing() async throws {
