@@ -37,6 +37,7 @@ final class Job: @unchecked Sendable {
   private(set) var staging = URL(fileURLWithPath: "/")
   private var counter = 0
   private var lastProgress = 0.0
+  private var part = (index: 0, count: 1)
 
   init(options: Options, onProgress: @escaping (Double) -> Void) {
     self.options = options
@@ -63,8 +64,17 @@ final class Job: @unchecked Sendable {
     return try body()
   }
 
+  /// Work on one of several files that end up in one result, so that finishing it doesn't look like finishing them all.
+  func part<T>(_ index: Int, of count: Int, _ body: () throws -> T) rethrows -> T {
+    part = (index, count)
+    defer { part = (0, 1) }
+    let result = try body()
+    progress(1)
+    return result
+  }
+
   func progress(_ fraction: Double) {
-    let value = min(max(fraction, 0), 1)
+    let value = (Double(part.index) + min(max(fraction, 0), 1)) / Double(part.count)
     if value - lastProgress >= 0.01 {
       lastProgress = value
       onProgress(value)
@@ -125,14 +135,25 @@ final class Job: @unchecked Sendable {
       if renamex_np(output.file.path, to.path, UInt32(RENAME_EXCL)) == 0 { return to }
       if errno == EEXIST { continue }
       if errno == ENOTSUP || errno == EINVAL || errno == EXDEV {
-        if FileManager.default.fileExists(atPath: to.path) { continue }
-        try FileManager.default.moveItem(at: output.file, to: to)
-        return to
+        if try Self.moveUnlessTaken(output.file, to) { return to }
+        continue
       }
       if errno == ENOSPC { throw Failure.noSpace }
       throw Failure("Mold can't save to \(folder.lastPathComponent). Choose another folder.")
     }
     throw Failure("\(folder.lastPathComponent) has too many files with this name. Choose another folder.")
+  }
+
+  private static let placing = NSLock()
+
+  /// For disks that can't refuse a taken name by themselves. One at a time, or two files that finish
+  /// together could both find the same name free.
+  static func moveUnlessTaken(_ file: URL, _ to: URL) throws -> Bool {
+    try placing.withLock {
+      if FileManager.default.fileExists(atPath: to.path) { return false }
+      try FileManager.default.moveItem(at: file, to: to)
+      return true
+    }
   }
 
   // MARK: Child processes

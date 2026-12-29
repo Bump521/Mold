@@ -33,20 +33,41 @@ public struct Options: Codable, Sendable {
   public var combine: Bool     // default false. With target "pdf": merge everything into one PDF
 }
 
+public struct FileInfo: Hashable, Sendable {
+  public let group: Group?     // nil for a folder, and for a file the engine doesn't know
+  public let isFolder: Bool
+  public let targets: [Target] // the file's own kind first
+}
+
+public struct Request: Hashable, Sendable {
+  public var files: [URL]
+  public var target: String    // the id of a Target
+  public var combine: Bool     // default false. With target "pdf": merge these files into one PDF
+}
+
 public enum Event: Sendable {
   case started(source: URL)
-  case progress(source: URL, fraction: Double)          // 0...1; only for long jobs
+  case progress(source: URL, fraction: Double)          // 0...1; only for some jobs
   case finished(source: URL, outputs: [URL])            // one or more files, or one folder
   case failed(source: URL, message: String)             // message can be shown to a person
   case done(succeeded: Int, failed: Int)                // always last, unless cancelled
 }
 
 public enum Mold {
-  /// Formats that EVERY given file can become. Fast (reads a few bytes per
-  /// file) but may do disk work: call it off the main thread.
+  /// What each file is and can become: one answer for each file, in the same order.
+  /// Fast (reads a few bytes per file, many files at a time) but does disk work:
+  /// call it off the main thread.
+  public static func inspect(_ files: [URL]) -> [FileInfo]
+
+  /// Formats that EVERY given file can become. Also for off the main thread.
   public static func targets(for files: [URL]) -> [Target]
 
-  /// Starts at once. Stop iterating (or cancel the task) to cancel the work.
+  /// Several formats in one conversion. Starts at once. Stop iterating (or cancel
+  /// the task) to cancel the work.
+  public static func convert(_ requests: [Request], into folder: URL,
+                             quality: Double = 0.85) -> AsyncStream<Event>
+
+  /// The same with a single request.
   public static func convert(_ files: [URL], to target: String, into folder: URL,
                              options: Options = Options()) -> AsyncStream<Event>
 }
@@ -72,7 +93,8 @@ failed, 2 bad arguments. SIGINT and SIGTERM cancel cleanly.
 ## Guarantees
 
 - Sources are only read. Nothing is ever overwritten: `photo.png` becomes
-  `photo 2.png` when the name is taken.
+  `photo 2.png` when the name is taken, also by another file of the same
+  conversion.
 - Output appears only when complete. A failed or cancelled job leaves no
   partial file behind.
 - One bad file does not stop the others. Files run in parallel, so events for
@@ -85,11 +107,42 @@ failed, 2 bad arguments. SIGINT and SIGTERM cancel cleanly.
 
 ## Several files at once
 
-- Archive targets (`zip`, `tar.gz`, ...) with ordinary files or folders: all
-  inputs go into ONE archive. The events use the first file as `source`.
+A request is split into **jobs**. Each job gives one result:
+
+- Archive targets (`zip`, `tar.gz`, ...) with ordinary files or folders: all of
+  them go into ONE archive, which is one job.
 - Archive targets with archive inputs: each archive is repacked separately.
-- `pdf` with `combine`: one merged PDF, same event rule.
-- Everything else: one result per input.
+- `pdf` with `combine`: one merged PDF, which is one job.
+- Everything else: one job for each input.
+
+Each request follows these rules by itself, so two requests for `zip` make two
+archives. All requests share one queue: the number of jobs that run at the same
+time doesn't depend on the number of requests. It is the number of processor
+cores, or 2 when any of the files is a video.
+
+## Counting finished work
+
+- Every job sends `started`, then any number of `progress`, then exactly one
+  `finished` or `failed`. A job that is cut off by cancelling sends neither, and
+  a job that never began sends nothing at all.
+- So finished work is the number of `finished` and `failed` events. Don't count
+  outputs or files: ten files in one ZIP are one job.
+- The number of jobs in a request with files:
+  - `pdf` with `combine`: 1
+  - archive targets other than `folder`: the number of inputs whose `group` is
+    `archive`, plus 1 if there are any other inputs
+  - everything else: the number of files
+- `source` is a URL exactly as it was given. For an archive it is the first
+  input that isn't an archive itself, and for a merged PDF the first input. The
+  other files of that job are never named as a `source`.
+- When one file of an archive or merged PDF can't be read, the whole job fails.
+  The message names the file at fault, which may not be the `source`.
+- `source` tells jobs apart only if no file is given twice.
+- `progress` never goes down within a job. Many jobs send none: archives never
+  do, and neither do most small conversions. It can reach 1 before `finished`.
+  For a merged PDF it covers all the pages together.
+- `done` counts jobs. It is sent once, after all requests, and not after
+  cancelling: then the stream just ends.
 
 ## Sandbox
 

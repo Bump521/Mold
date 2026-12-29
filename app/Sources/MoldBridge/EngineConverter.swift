@@ -6,17 +6,17 @@ import MoldWheel
 public struct EngineConverter: Converter {
   public init() {}
 
-  // For now each pick is run by itself, and only the first one.
-  public func inspect(_ files: [URL]) -> [FileInfo] {
-    files.map { file in
-      let formats = Mold.targets(for: [file]).map { Format(id: $0.id, title: $0.title, group: $0.group.rawValue) }
-      return FileInfo(kind: formats.first?.group ?? "", formats: formats)
+  public func inspect(_ files: [URL]) -> [MoldWheel.FileInfo] {
+    Mold.inspect(files).map { info in
+      MoldWheel.FileInfo(
+        kind: info.isFolder ? "folder" : info.group?.rawValue ?? "",
+        formats: info.targets.map { Format(id: $0.id, title: $0.title, group: $0.group.rawValue) })
     }
   }
 
   public func convert(_ picks: [Pick], into folder: URL, quality: Double) -> AsyncStream<ConvertEvent> {
-    let events = Mold.convert(
-      picks[0].files, to: picks[0].format.id, into: folder, options: Options(quality: quality, combine: picks[0].combine))
+    let requests = picks.map { Request(files: $0.files, target: $0.format.id, combine: $0.combine) }
+    let events = Mold.convert(requests, into: folder, quality: quality)
     return AsyncStream { continuation in
       let task = Task {
         for await event in events {

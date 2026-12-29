@@ -32,7 +32,7 @@ while !arguments.isEmpty {
   case "--combine": options.combine = true
   case "--": literal = true
   case let flag where flag.hasPrefix("--"): quit("Unknown option \(flag).")
-  default: files.append(URL(fileURLWithPath: a))
+  default: files.append(URL(fileURLWithPath: a).standardizedFileURL)
   }
 }
 guard !files.isEmpty else { quit("No files given.") }
