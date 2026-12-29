@@ -6,39 +6,22 @@ import MoldWheel
 public struct EngineConverter: Converter {
   public init() {}
 
-  public func formats(for files: [URL]) -> [Format] {
-    Mold.targets(for: files).map { Format(id: $0.id, title: $0.title, group: $0.group.rawValue) }
-  }
-
-  public func convert(_ files: [URL], to format: String, into folder: URL, quality: Double, combine: Bool)
-    -> AsyncStream<ConvertEvent>
-  {
-    var options = Options()
-    options.quality = quality
-    options.combine = combine
-    return Self.pass(Mold.convert(files, to: format, into: folder, options: options))
-  }
-
-  public func measure(_ file: URL) -> FileMeasure? {
-    Mold.measure(file).map {
-      FileMeasure(
-        bytes: $0.bytes, width: $0.width, height: $0.height, canLimitBytes: $0.canLimitBytes, canScale: $0.canScale,
-        smallestBytes: $0.smallestBytes, longestSide: $0.longestSide)
+  // For now each pick is run by itself, and only the first one.
+  public func inspect(_ files: [URL]) -> [FileInfo] {
+    files.map { file in
+      let formats = Mold.targets(for: [file]).map { Format(id: $0.id, title: $0.title, group: $0.group.rawValue) }
+      return FileInfo(kind: formats.first?.group ?? "", formats: formats, measure: measure(file))
     }
   }
 
-  public func resize(_ files: [URL], to size: FileSize, into folder: URL, quality: Double) -> AsyncStream<ConvertEvent> {
-    let size: Size = switch size {
-    case .bytes(let count): .bytes(count)
-    case .width(let pixels): .width(pixels)
-    case .height(let pixels): .height(pixels)
-    case .percent(let percent): .percent(percent)
+  public func convert(_ picks: [Pick], into folder: URL, quality: Double) -> AsyncStream<ConvertEvent> {
+    let pick = picks[0], options = Options(quality: quality, combine: pick.combine)
+    let events = if let size = pick.size {
+      Mold.resize(pick.files, to: Self.size(size), into: folder, options: options)
+    } else {
+      Mold.convert(pick.files, to: pick.format.id, into: folder, options: options)
     }
-    return Self.pass(Mold.resize(files, to: size, into: folder, options: Options(quality: quality)))
-  }
-
-  private static func pass(_ events: AsyncStream<Event>) -> AsyncStream<ConvertEvent> {
-    AsyncStream { continuation in
+    return AsyncStream { continuation in
       let task = Task {
         for await event in events {
           switch event {
@@ -55,6 +38,23 @@ public struct EngineConverter: Converter {
         continuation.finish()
       }
       continuation.onTermination = { _ in task.cancel() }
+    }
+  }
+
+  private func measure(_ file: URL) -> FileMeasure? {
+    Mold.measure(file).map {
+      FileMeasure(
+        bytes: $0.bytes, width: $0.width, height: $0.height, canLimitBytes: $0.canLimitBytes, canScale: $0.canScale,
+        smallestBytes: $0.smallestBytes, longestSide: $0.longestSide)
+    }
+  }
+
+  private static func size(_ size: FileSize) -> Size {
+    switch size {
+    case .bytes(let count): .bytes(count)
+    case .width(let pixels): .width(pixels)
+    case .height(let pixels): .height(pixels)
+    case .percent(let percent): .percent(percent)
     }
   }
 }

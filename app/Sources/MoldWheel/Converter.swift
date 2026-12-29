@@ -49,21 +49,48 @@ public struct FileMeasure: Hashable, Sendable {
   }
 }
 
-/// What the wheel needs from an engine. See engine/CONTRACT.md.
-public protocol Converter: Sendable {
-  /// Called off the main thread.
-  func formats(for files: [URL]) -> [Format]
-  func convert(_ files: [URL], to format: String, into folder: URL, quality: Double, combine: Bool)
-    -> AsyncStream<ConvertEvent>
-  /// nil when the file can't be brought to a size. Called off the main thread.
-  func measure(_ file: URL) -> FileMeasure?
-  func resize(_ files: [URL], to size: FileSize, into folder: URL, quality: Double) -> AsyncStream<ConvertEvent>
+/// What a file is, and what it can become.
+public struct FileInfo: Hashable, Sendable {
+  /// "image", "audio" and so on as in `Format.group`, "folder" for a folder, "" for a file nobody knows.
+  public var kind: String
+  /// The formats of the file's own kind come first.
+  public var formats: [Format]
+  /// nil when the file can't be brought to a size.
+  public var measure: FileMeasure?
+
+  public init(kind: String, formats: [Format], measure: FileMeasure? = nil) {
+    self.kind = kind
+    self.formats = formats
+    self.measure = measure
+  }
 }
 
-/// A converter that only changes formats needs neither.
-extension Converter {
-  public func measure(_ file: URL) -> FileMeasure? { nil }
-  public func resize(_ files: [URL], to size: FileSize, into folder: URL, quality: Double) -> AsyncStream<ConvertEvent> {
-    AsyncStream { $0.finish() }
+/// Files that become the same format, or the same size, together.
+public struct Pick: Hashable, Sendable {
+  public var files: [URL]
+  public var format: Format
+  /// All of them go into one PDF.
+  public var combine: Bool
+  /// The files are brought to this size and keep their own format. `format` only has a title then.
+  public var size: FileSize?
+
+  public init(files: [URL], format: Format, combine: Bool = false) {
+    self.files = files
+    self.format = format
+    self.combine = combine
   }
+
+  /// `title` says the size, such as "under 25 MB".
+  public init(files: [URL], size: FileSize, title: String) {
+    self.init(files: files, format: Format(id: "size", title: title, group: ""))
+    self.size = size
+  }
+}
+
+/// What the wheel needs from an engine. See engine/CONTRACT.md.
+public protocol Converter: Sendable {
+  /// One answer for each file, in the same order. Called off the main thread.
+  func inspect(_ files: [URL]) -> [FileInfo]
+  /// All picks are one piece of work. An archive or one PDF reports with the first of its files as the source.
+  func convert(_ picks: [Pick], into folder: URL, quality: Double) -> AsyncStream<ConvertEvent>
 }

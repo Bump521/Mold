@@ -7,6 +7,10 @@ public struct Slice: Identifiable, Equatable, Sendable {
     case setQuality(Double)
     case shortcuts, setShortcut(Shortcut), toggleLogin, about, quit
     case group(String), format(Format), combine, more(WheelModel.Page)
+    /// Several files that don't all become the same: picking for each kind, leaving files out,
+    /// changing one of the choices on the review page, and starting.
+    case byKind, skip, choice(Int), convertAll
+    case size(SizeStep)
     case show, copy, another, startOver
     case errors, error(Failure), copyErrors
   }
@@ -19,6 +23,8 @@ public struct Slice: Identifiable, Equatable, Sendable {
   public var isEnabled = true
   /// The title is a file's name, which is cut in the middle to fit.
   public var isName = false
+  /// What the page is for, so it stands out a little: Convert on the review page.
+  public var isMain = false
   public var id: String { title }
 
   public init(_ title: String, _ symbol: String? = nil, _ action: Action, detail: String? = nil, isOn: Bool = false, isEnabled: Bool = true) {
@@ -70,6 +76,9 @@ public final class WheelModel {
   public enum Page: Equatable, Sendable {
     case home, quality, settings, shortcuts
     case reading, formats(group: String?, offset: Int)
+    /// Every choice made for several files, before they are converted.
+    case review(offset: Int)
+    case size(SizePage)
     case converting, done, errors(offset: Int)
   }
 
@@ -96,6 +105,9 @@ public final class WheelModel {
   public private(set) var returnedTo: Int?
   public private(set) var files: [URL] = []
   public private(set) var formats: [Format] = []
+  /// How big the files are that can be brought to a size.
+  private(set) var measures: [URL: FileMeasure] = [:]
+  var sizing = Sizing()
   /// What the conversion on show has saved, growing as each file is done.
   public private(set) var outputs: [URL] = []
   public private(set) var failures: [Failure] = []
@@ -114,7 +126,14 @@ public final class WheelModel {
   public private(set) var note: String?
   public var highlighted: Int? {
     // Another file was pointed at, so its reason takes the place of the message.
-    didSet { if highlighted != oldValue, note != nil, highlightedFailure != nil { note = nil } }
+    didSet {
+      if highlighted != oldValue, note != nil, highlightedFailure != nil { note = nil }
+      if highlighted != nil, isCheckHighlighted { isCheckHighlighted = false }
+    }
+  }
+  /// The pointer or the keyboard is on the checkbox under the wheel.
+  public var isCheckHighlighted = false {
+    didSet { if isCheckHighlighted, highlighted != nil { highlighted = nil } }
   }
   /// The slice the mouse button is held down on.
   public var pressed: Int?
@@ -135,7 +154,7 @@ public final class WheelModel {
   public var quality: Double { didSet { defaults.set(quality, forKey: "quality") } }
 
   @ObservationIgnored public weak var host: (any WheelHost)?
-  @ObservationIgnored private let converter: any Converter
+  @ObservationIgnored let converter: any Converter
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private var work: Task<Void, Never>?
   /// The way back: each page passed through, and the slice pressed there.
@@ -148,6 +167,8 @@ public final class WheelModel {
   @ObservationIgnored private var target = ""
   /// The files the results on show were made from, how many of them were saved, and the name of the folder.
   @ObservationIgnored private var converted: (files: [URL], saved: Int, folder: String) = ([], 0, "")
+  /// What a single file became after a limit in bytes, such as "1.9 MB".
+  private(set) var outcome: String?
 
   public init(converter: any Converter, defaults: UserDefaults = .standard) {
     self.converter = converter
@@ -190,6 +211,10 @@ public final class WheelModel {
       Shortcut.all.map { Slice($0.name, nil, .setShortcut($0), isOn: $0 == settings.shortcut) }
     case .errors(let offset):
       errorSlices(offset: offset)
+    case .review:
+      []
+    case .size(let page):
+      sizeSlices(page)
     case .reading, .converting:
       []
     case .formats(let group, let offset):
@@ -238,7 +263,8 @@ public final class WheelModel {
     let all = entries
     let page = { Page.formats(group: group, offset: $0) }
     if let group { return paged(all.filter { Self.group(of: $0) == group }, offset: offset, page: page) }
-    guard all.count > Self.maxSlices else { return all }
+    let resize = resizeSlices
+    guard all.count + resize.count > Self.maxSlices else { return all + resize }
     var kinds: [String] = []
     for name in all.compactMap(Self.group(of:)) where !kinds.contains(name) { kinds.append(name) }
     // The engine lists a file's own kind first.
@@ -248,8 +274,8 @@ public final class WheelModel {
       return members.count == 1 ? members[0] : Slice(Self.groupTitle(name), nil, .group(name))
     }
     // With too many kinds to stand beside a format and More, they are paged like the formats.
-    guard others.count < Self.maxSlices - 1 else { return paged(own + others, offset: offset, page: page) }
-    return paged(own, then: others, offset: offset, page: page)
+    guard others.count + resize.count < Self.maxSlices - 1 else { return paged(own + others, then: resize, offset: offset, page: page) }
+    return paged(own, then: others + resize, offset: offset, page: page)
   }
 
   /// A page of `list`, with a last slice that opens the next page. The slices in `others` are on the first page only.
@@ -287,6 +313,8 @@ public final class WheelModel {
     case .formats(let group?, let offset):
       offset == 0 ? "\(Self.groupTitle(group)) formats" : "More \(group == "model" ? "3D" : group) formats"
     case .converting: "Converting \(subject) to \(target)"
+    case .review: "Review"
+    case .size(let page): sizeTitle(page)
     case .done: "Results"
     case .errors(let offset): offset == 0 ? "Errors" : "More errors"
     }
@@ -299,7 +327,7 @@ public final class WheelModel {
     // Also while the green closes the circle: the click ends that and shows the results, as stopping does.
     case .converting: .stop
     case .done: .close
-    case .quality, .settings, .shortcuts, .reading, .formats, .errors: trail.isEmpty ? .close : .back
+    case .quality, .settings, .shortcuts, .reading, .formats, .review, .size, .errors: trail.isEmpty ? .close : .back
     }
   }
 
@@ -307,15 +335,33 @@ public final class WheelModel {
   public var caption: String? {
     if let note { return note }
     switch page {
-    case .home, .quality: return nil
+    case .home, .quality, .review: return nil
     case .settings: return settings.loginNotice
     case .shortcuts: return settings.shortcutNotice
     case .errors: return reason
+    case .size: return sizePrompt?.spoken
     case .reading, .formats: return subject
     case .converting: return "\(subject) to \(target)"
     case .done: return result
     }
   }
+
+  /// Whether the next format is for all the files that are left, or nil where there is no such question:
+  /// then no checkbox shows under the wheel.
+  public var appliesToAll: Bool? {
+    guard case .formats = page, files.count > 1 else { return nil }
+    return isForAll
+  }
+  private var isForAll = true
+
+  /// A click on the checkbox.
+  public func toggleAppliesToAll() {
+    guard appliesToAll != nil else { return }
+    isForAll.toggle()
+  }
+
+  /// Which file the page is about, such as "2 of 5", or nil when it is about all of them.
+  public var position: String? { appliesToAll == false ? "1 of \(files.count)" : nil }
 
   private var result: String {
     let failed = failures.isEmpty ? "" : ", \(failures.count) failed"
@@ -325,6 +371,7 @@ public final class WheelModel {
       return failures.first?.message ?? "Nothing was converted"
     }
     if !failures.isEmpty { return "\(outputs.count) saved to \(converted.folder)\(failed)" }
+    if let outcome { return "\(outcome), saved to \(converted.folder)" }
     return outputs.count == 1 ? "Saved to \(converted.folder)" : "\(outputs.count) files saved to \(converted.folder)"
   }
 
@@ -378,10 +425,12 @@ public final class WheelModel {
     let converter = converter
     work?.cancel()
     work = Task {
-      let found = await Task.detached(priority: .userInitiated) { converter.formats(for: urls) }.value
+      let infos = await Task.detached(priority: .userInitiated) { converter.inspect(urls) }.value
+      let found = infos.dropFirst().reduce(infos.first?.formats ?? []) { all, next in all.filter(next.formats.contains) }
       guard !Task.isCancelled else { return }
       formats = found
-      if found.isEmpty {
+      measures = Dictionary(zip(urls, infos).compactMap { file, info in info.measure.map { (file, $0) } }, uniquingKeysWith: { first, _ in first })
+      if found.isEmpty, resizeSlices.isEmpty {
         if !goBack() { go(hadResults ? .done : .home) }
         note = urls.count == 1 ? "Mold can't convert this file" : "These files share no format"
       } else {
@@ -441,8 +490,10 @@ public final class WheelModel {
       } else {
         enter(next, from: index)
       }
-    case .format(let format): convert(to: format.id, title: format.title, combine: false, from: index)
-    case .combine: convert(to: "pdf", title: "one PDF", combine: true, from: index)
+    case .format(let format): convert(Pick(files: files, format: format), from: index)
+    case .combine: convert(Pick(files: files, format: formats.first { $0.id == "pdf" }!, combine: true), title: "one PDF", from: index)
+    case .size(let step): take(step, from: index)
+    case .byKind, .skip, .choice, .convertAll: break
     case .another: load(converted.files)
     case .startOver:
       trail = []
@@ -501,6 +552,8 @@ public final class WheelModel {
 
   /// `offset` is measured from the centre of the hole.
   public func highlight(at offset: CGPoint) {
+    let isOnCheck = appliesToAll != nil && CheckPill.contains(offset, isAbove: isCaptionAbove)
+    if isCheckHighlighted != isOnCheck { isCheckHighlighted = isOnCheck }
     let slices = slices
     let index = slices.isEmpty ? nil : WheelGeometry(count: slices.count).slice(at: offset)
     let enabled = index.flatMap { slices[$0].isEnabled ? $0 : nil }
@@ -513,8 +566,8 @@ public final class WheelModel {
     page = .home
   }
 
-  private func convert(to id: String, title: String, combine: Bool, from index: Int) {
-    target = title
+  func convert(_ pick: Pick, title: String? = nil, from index: Int) {
+    target = title ?? pick.format.title
     let earlier = (outputs, failures, wasStopped)
     outputs = []
     failures = []
@@ -524,9 +577,9 @@ public final class WheelModel {
     run += 1
     filling = slices
     enter(.converting, from: index)
-    let files = files, folderName = folderName
-    let stream = converter.convert(files, to: id, into: folder, quality: quality, combine: combine)
-    let total = combine ? 1 : max(files.count, 1)
+    let files = pick.files, folderName = folderName
+    let stream = converter.convert([pick], into: folder, quality: quality)
+    let total = pick.combine ? 1 : max(files.count, 1)
     work = Task {
       var fractions: [URL: Double] = [:]
       var saved = 0
@@ -556,6 +609,7 @@ public final class WheelModel {
       }
       if !outputs.isEmpty { lastOutputs = outputs }
       converted = (files, saved, folderName)
+      outcome = await outcome(of: pick, outputs)
       wasStopped = isCutShort
       if failures.isEmpty, !outputs.isEmpty, !isCutShort {
         // The files are already saved; this only lets the green close the circle. A click skips it.
@@ -569,7 +623,7 @@ public final class WheelModel {
   }
 
   /// Opens a page from the slice that was pressed for it.
-  private func enter(_ next: Page, from index: Int) {
+  func enter(_ next: Page, from index: Int) {
     trail.append(Step(page: page, index: index))
     go(next)
   }
@@ -586,6 +640,7 @@ public final class WheelModel {
     page = next
     returnedTo = index
     highlighted = nil
+    isCheckHighlighted = false
     pressed = nil
     turn += 1
   }
