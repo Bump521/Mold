@@ -18,30 +18,72 @@ public enum ConvertEvent: Sendable {
   case failed(source: URL, message: String)
 }
 
+/// A size to bring files to. Proportions are always kept.
+public enum FileSize: Hashable, Sendable {
+  /// At most this many bytes for each file.
+  case bytes(Int)
+  /// In pixels.
+  case width(Int), height(Int)
+  case percent(Double)
+}
+
+/// How big a file is now, and which sizes it can be brought to. See `Measure` in the engine.
+public struct FileMeasure: Hashable, Sendable {
+  public var bytes: Int
+  public var width: Int?
+  public var height: Int?
+  public var canLimitBytes: Bool
+  public var canScale: Bool
+  /// 0 when only trying can tell.
+  public var smallestBytes: Int
+  public var longestSide: Int
+
+  public init(bytes: Int, width: Int? = nil, height: Int? = nil, canLimitBytes: Bool = true, canScale: Bool = false, smallestBytes: Int = 0, longestSide: Int = 16384) {
+    self.bytes = bytes
+    self.width = width
+    self.height = height
+    self.canLimitBytes = canLimitBytes
+    self.canScale = canScale
+    self.smallestBytes = smallestBytes
+    self.longestSide = longestSide
+  }
+}
+
 /// What a file is, and what it can become.
 public struct FileInfo: Hashable, Sendable {
   /// "image", "audio" and so on as in `Format.group`, "folder" for a folder, "" for a file nobody knows.
   public var kind: String
   /// The formats of the file's own kind come first.
   public var formats: [Format]
+  /// nil when the file can't be brought to a size.
+  public var measure: FileMeasure?
 
-  public init(kind: String, formats: [Format]) {
+  public init(kind: String, formats: [Format], measure: FileMeasure? = nil) {
     self.kind = kind
     self.formats = formats
+    self.measure = measure
   }
 }
 
-/// Files that become the same format together.
+/// Files that become the same format, or the same size, together.
 public struct Pick: Hashable, Sendable {
   public var files: [URL]
   public var format: Format
   /// All of them go into one PDF.
   public var combine: Bool
+  /// The files are brought to this size and keep their own format. `format` only has a title then.
+  public var size: FileSize?
 
   public init(files: [URL], format: Format, combine: Bool = false) {
     self.files = files
     self.format = format
     self.combine = combine
+  }
+
+  /// `title` says the size, such as "under 25 MB".
+  public init(files: [URL], size: FileSize, title: String) {
+    self.init(files: files, format: Format(id: "size", title: title, group: ""))
+    self.size = size
   }
 }
 

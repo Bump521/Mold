@@ -7,6 +7,7 @@
 - Skip leaves a file out, and a review page shows every pick before the conversion starts
 - The progress and the count of saved files are right when many files become one archive
 - A click just beside the text under the wheel no longer closes the wheel when Apply to All is there
+- Resize brings files under a size in KB, MB or GB, or to a width, height or percentage. Pick the unit, then the number, or type any number on the wheel. It works for photos, PDFs (file size only), and video and compressed audio when FFmpeg is installed
 - Clicking the ring in the menu bar opens a menu with Open Wheel, Choose Files…, Settings…, About Mold and Quit Mold
 - Settings show what they are set to, and say in the wheel when a shortcut is taken or a permission is missing. The menu bar opens them in the wheel too
 - The shortcuts are now Control-Option-click, Control-Command-M, Option-Shift-Space and Option-Space. Control-Option-M is gone, because VoiceOver uses those keys

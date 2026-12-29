@@ -10,6 +10,8 @@ struct Plan: Equatable, Sendable {
     let format: Format?
     /// All of them go into one PDF.
     let combine: Bool
+    /// The files keep their own format and are brought to this size. `format` only says which.
+    let size: FileSize?
     /// The file's name, or how many there are of what.
     let name: String
   }
@@ -40,6 +42,8 @@ struct Plan: Equatable, Sendable {
   private let sorts: [FileInfo]
   /// The sort of each file.
   private let sort: [Int]
+  /// How big each file is, nil where it can't be brought to a size.
+  private let measures: [FileMeasure?]
   /// Still to choose for, the first one now.
   private var batches: [Batch] = []
   /// Where the next choice goes, so that one that is made again keeps its place.
@@ -53,16 +57,22 @@ struct Plan: Equatable, Sendable {
   private(set) var formats: [Format] = []
   /// They are of several kinds.
   private(set) var isMixed = false
+  /// All of them can be brought to some size.
+  private(set) var canResize = false
   /// What to call them.
   private(set) var caption = ""
 
   init(files all: [URL] = [], infos: [FileInfo] = []) {
     var files: [URL] = [], refused: [URL] = [], sorts: [FileInfo] = [], sort: [Int] = [], known: [FileInfo: Int] = [:]
-    for (file, info) in zip(all, infos) {
-      guard !info.formats.isEmpty else {
+    var measures: [FileMeasure?] = []
+    for (file, var info) in zip(all, infos) {
+      guard !info.formats.isEmpty || info.measure != nil else {
         refused.append(file)
         continue
       }
+      measures.append(info.measure)
+      // Hardly two files are equally big, and it makes no difference to the formats.
+      info.measure = nil
       if known[info] == nil {
         known[info] = sorts.count
         sorts.append(info)
@@ -70,7 +80,7 @@ struct Plan: Equatable, Sendable {
       files.append(file)
       sort.append(known[info]!)
     }
-    (self.files, self.refused, self.sorts, self.sort) = (files, refused, sorts, sort)
+    (self.files, self.refused, self.sorts, self.sort, self.measures) = (files, refused, sorts, sort, measures)
     if !files.isEmpty { batches = split(Array(files.indices)).map(Batch.init) }
     update()
   }
@@ -111,9 +121,15 @@ struct Plan: Equatable, Sendable {
   /// Where the one file being chosen for stands among all of them, from 0.
   var position: Int? { current.count == 1 && files.count > 1 ? current[0] : nil }
 
+  var currentFiles: [URL] { current.map { files[$0] } }
+  var currentMeasures: [FileMeasure] { current.compactMap { measures[$0] } }
+  func measure(of file: URL) -> FileMeasure? { files.firstIndex(of: file).flatMap { measures[$0] } }
+
   var picks: [Pick] {
     choices.compactMap { choice in
-      choice.format.map { Pick(files: choice.files.map { files[$0] }, format: $0, combine: choice.combine) }
+      guard let format = choice.format else { return nil }
+      let files = choice.files.map { files[$0] }
+      return choice.size.map { Pick(files: files, size: $0, title: format.title) } ?? Pick(files: files, format: format, combine: choice.combine)
     }
   }
 
@@ -135,9 +151,11 @@ struct Plan: Equatable, Sendable {
     let kept = choices.filter { $0.format != nil }, all = kept.flatMap(\.files)
     let formats = Set(kept.compactMap(\.format))
     let title = kept.count == 1 && kept[0].combine ? "one PDF" : formats.first?.title ?? ""
+    let sized = kept.filter { $0.size != nil }.count
+    let several = sized == 0 ? "formats" : sized == kept.count ? "sizes" : "formats and sizes"
     return (
       all.count == 1 ? files[all[0]].lastPathComponent : "\(all.count) files",
-      formats.count > 1 ? "\(formats.count) formats" : title
+      formats.count > 1 ? "\(formats.count) \(several)" : title
     )
   }
 
@@ -157,9 +175,9 @@ struct Plan: Equatable, Sendable {
   // MARK: Changes
 
   /// Decides for the current files, and moves on to the next ones. No format leaves them out.
-  mutating func choose(_ format: Format?, combine: Bool = false) {
+  mutating func choose(_ format: Format?, combine: Bool = false, size: FileSize? = nil) {
     guard !current.isEmpty else { return }
-    choices.insert(Choice(files: current, format: format, combine: combine, name: name(of: current)), at: place)
+    choices.insert(Choice(files: current, format: format, combine: combine, size: size, name: name(of: current)), at: place)
     place += 1
     batches[0].files.removeFirst(current.count)
     if batches[0].files.isEmpty { batches.removeFirst() }
@@ -191,6 +209,8 @@ struct Plan: Equatable, Sendable {
     current = batch.map { isForAll ? $0.files : [$0.files[0]] } ?? []
     formats = shared(by: current)
     isMixed = Set(current.map { sorts[sort[$0]].kind }).count > 1
+    let known = currentMeasures
+    canResize = !known.isEmpty && known.count == current.count && !Sizing.units(for: known).isEmpty
     let isStarted = batch.map { $0.files.count < $0.size } ?? false
     caption = isStarted && current.count > 1 ? "\(current.count) files left" : name(of: current)
   }

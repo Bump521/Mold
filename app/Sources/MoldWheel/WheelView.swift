@@ -63,6 +63,7 @@ public struct WheelView: View {
   /// Does the one-time measuring and drawing ahead of time, so the first opening starts at once.
   public static func prepare(for model: WheelModel) {
     _ = LabelFit.page(model.slices)
+    _ = LabelFit.pad
     HoleSymbol.prepare()
   }
 
@@ -159,7 +160,9 @@ private struct Pills: View {
   var body: some View {
     let soft = reduceMotion ? nil : WheelMotion.soft, isForOne = model.position != nil
     ZStack {
-      if isShown, let text = model.caption {
+      if isShown, let prompt = model.sizePrompt {
+        SizeCaption(prompt: prompt, all: model.sizePrompts, isAbove: model.isCaptionAbove).transition(.opacity)
+      } else if isShown, let text = model.caption {
         Caption(text: text, position: model.note == nil ? model.position : nil, isSentence: isMessage, isAbove: model.isCaptionAbove)
           // One name fades into the other. A pill changing its width would cut the names on the way.
           .id(isForOne)
@@ -182,7 +185,7 @@ private struct Pills: View {
   private var isMessage: Bool {
     if model.note != nil { return true }
     return switch model.page {
-    case .done: model.outputs.isEmpty
+    case .done: model.outputs.isEmpty || model.outcome != nil
     case .settings, .shortcuts, .errors: true
     default: false
     }

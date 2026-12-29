@@ -89,6 +89,6 @@ extension NSEvent {
   /// The number on this key, also where the top row types symbols first, as on a French keyboard.
   var digit: Int? {
     if let digit = charactersIgnoringModifiers.flatMap({ Int($0) }) { return digit }
-    return [18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8][keyCode]
+    return [18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 29: 0][keyCode]
   }
 }

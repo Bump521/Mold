@@ -10,12 +10,14 @@ public struct EngineConverter: Converter {
     Mold.inspect(files).map { info in
       MoldWheel.FileInfo(
         kind: info.isFolder ? "folder" : info.group?.rawValue ?? "",
-        formats: info.targets.map { Format(id: $0.id, title: $0.title, group: $0.group.rawValue) })
+        formats: info.targets.map { Format(id: $0.id, title: $0.title, group: $0.group.rawValue) }, measure: info.measure.map(Self.measure))
     }
   }
 
   public func convert(_ picks: [Pick], into folder: URL, quality: Double) -> AsyncStream<ConvertEvent> {
-    let requests = picks.map { Request(files: $0.files, target: $0.format.id, combine: $0.combine) }
+    let requests = picks.map { pick in
+      pick.size.map { Request(files: pick.files, size: Self.size($0)) } ?? Request(files: pick.files, target: pick.format.id, combine: pick.combine)
+    }
     let events = Mold.convert(requests, into: folder, quality: quality)
     return AsyncStream { continuation in
       let task = Task {
@@ -34,6 +36,21 @@ public struct EngineConverter: Converter {
         continuation.finish()
       }
       continuation.onTermination = { _ in task.cancel() }
+    }
+  }
+
+  private static func measure(_ measure: Measure) -> FileMeasure {
+    FileMeasure(
+      bytes: measure.bytes, width: measure.width, height: measure.height, canLimitBytes: measure.canLimitBytes, canScale: measure.canScale,
+      smallestBytes: measure.smallestBytes, longestSide: measure.longestSide)
+  }
+
+  private static func size(_ size: FileSize) -> Size {
+    switch size {
+    case .bytes(let count): .bytes(count)
+    case .width(let pixels): .width(pixels)
+    case .height(let pixels): .height(pixels)
+    case .percent(let percent): .percent(percent)
     }
   }
 }

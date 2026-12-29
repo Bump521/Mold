@@ -96,26 +96,40 @@ final class Job: @unchecked Sendable {
   // MARK: Running a conversion
 
   func perform(_ inputs: [Source], to target: String, into folder: URL) throws -> [URL] {
-    let fm = FileManager.default
     guard Formats.target(target) != nil else { throw Failure("Mold can't convert to “\(target)”.") }
     for input in inputs {
-      guard fm.isReadableFile(atPath: input.url.path) else {
-        throw Failure(fm.fileExists(atPath: input.url.path)
-          ? "Mold isn't allowed to open \(input.name). Check its permissions in Finder."
-          : "\(input.name) can't be found. It may have been moved or deleted.")
-      }
+      try checkReadable(input)
       guard Routes.targets(for: input).contains(target) else {
         throw Failure(target == "folder" ? "\(input.name) isn't an archive, so there is nothing to extract." : "\(input.name) can't be converted to \(Formats.target(target)!.title).")
       }
     }
+    return try deliver(into: folder) {
+      let made = try Routes.convert(inputs, to: target, job: self)
+      try check()
+      guard !made.isEmpty else { throw Failure("\(inputs[0].name) has nothing in it to convert.") }
+      return made
+    }
+  }
+
+  func checkReadable(_ input: Source) throws {
+    let fm = FileManager.default
+    guard fm.isReadableFile(atPath: input.url.path) else {
+      throw Failure(fm.fileExists(atPath: input.url.path)
+        ? "Mold isn't allowed to open \(input.name). Check its permissions in Finder."
+        : "\(input.name) can't be found. It may have been moved or deleted.")
+    }
+  }
+
+  /// Runs `make` with a staging folder, then puts what it made in `folder`.
+  func deliver(into folder: URL, _ make: () throws -> [Output]) throws -> [URL] {
+    let fm = FileManager.default
     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     // Same volume as the destination, so the final move is instant.
     staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true)
     defer { try? fm.removeItem(at: staging) }
 
-    let made = try Routes.convert(inputs, to: target, job: self)
+    let made = try make()
     try check()
-    guard !made.isEmpty else { throw Failure("\(inputs[0].name) has nothing in it to convert.") }
     var placed: [URL] = []
     do {
       for output in made { placed.append(try place(output, in: folder)) }
@@ -167,8 +181,10 @@ final class Job: @unchecked Sendable {
     process.arguments = arguments
     process.currentDirectoryURL = staging
     let out = Pipe(), errors = temp("log")
-    FileManager.default.createFile(atPath: errors.path, contents: nil)
-    let errorHandle = try FileHandle(forWritingTo: errors)
+    // Only looking at a file needs no staging folder, so there is nowhere to keep a log.
+    let looking = staging.path == "/"
+    if !looking { FileManager.default.createFile(atPath: errors.path, contents: nil) }
+    let errorHandle = looking ? FileHandle.nullDevice : try FileHandle(forWritingTo: errors)
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = out
     process.standardError = errorHandle

@@ -28,6 +28,7 @@ Mold runs entirely on your Mac.
 - **One wheel.** It opens where your cursor is and closes when you're done.
 - **Shows only what works.** Drop in files and Mold lists the formats all of them can become.
 - **One file or hundreds.** Pick one format for all of them, or a different one for each file or kind.
+- **Shrinks and stretches.** Resize brings photos, PDFs, videos and audio under a file size, and photos and videos to a width or height.
 - **Many kinds of file.** Images, documents, data, audio, video, archives, fonts, 3D and subtitles.
 - **Leaves your originals alone.** Results are new files, and nothing is ever overwritten.
 - **Private.** Conversions happen on your Mac. Mold has no account and no tracking, and it doesn't use the network.

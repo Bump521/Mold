@@ -29,6 +29,8 @@ public struct FileInfo: Hashable, Sendable {
   public let isFolder: Bool
   /// The formats of the file's own kind come first.
   public let targets: [Target]
+  /// nil when the file can't be brought to a size.
+  public let measure: Measure?
 }
 
 /// Files that become the same format together.
@@ -37,11 +39,18 @@ public struct Request: Hashable, Sendable {
   public var target: String
   /// With target "pdf": merge these files into one PDF.
   public var combine: Bool
+  /// Each file is brought to this size in its own format, and `target` is ignored.
+  public var size: Size?
 
   public init(files: [URL], target: String, combine: Bool = false) {
     self.files = files
     self.target = target
     self.combine = combine
+  }
+
+  public init(files: [URL], size: Size) {
+    self.init(files: files, target: "")
+    self.size = size
   }
 }
 
@@ -59,7 +68,7 @@ public enum Mold {
     files.concurrentMap { file in
       let source = Source(file)
       let targets = Routes.targets(for: source).compactMap(Formats.target)
-      return FileInfo(group: source.group, isFolder: source.isFolder, targets: targets)
+      return FileInfo(group: source.group, isFolder: source.isFolder, targets: targets, measure: measure(source))
     }
   }
 
@@ -100,6 +109,7 @@ public enum Mold {
     let source: URL
     let inputs: [Source]
     let target: String
+    let size: Size?
     let options: Options
   }
 
@@ -107,8 +117,9 @@ public enum Mold {
     let options = Options(quality: quality, combine: request.combine)
     let files = request.files.concurrentMap { (url: $0, source: Source($0.standardizedFileURL)) }
     func piece(_ files: [(url: URL, source: Source)]) -> Piece {
-      Piece(source: files[0].url, inputs: files.map(\.source), target: request.target, options: options)
+      Piece(source: files[0].url, inputs: files.map(\.source), target: request.target, size: request.size, options: options)
     }
+    if request.size != nil { return files.map { piece([$0]) } }
     if Formats.archiveOutputs.contains(request.target), request.target != "folder" {
       let loose = files.filter { !$0.source.isArchive }
       return (loose.isEmpty ? [] : [piece(loose)]) + files.filter(\.source.isArchive).map { piece([$0]) }
@@ -123,7 +134,8 @@ public enum Mold {
     // One queue for all requests, so many formats don't mean more work at the same time.
     let pieces = requests.flatMap { Self.pieces(of: $0, quality) }
     let heavy = pieces.contains { $0.inputs.contains { $0.group == .video } }
-    let width = heavy ? 2 : max(2, ProcessInfo.processInfo.activeProcessorCount)
+    // Bringing a file to a size holds all its pixels, some of them more than once.
+    let width = heavy ? 2 : pieces.contains { $0.size != nil } ? 4 : max(2, ProcessInfo.processInfo.activeProcessorCount)
     var succeeded = 0, failed = 0, next = 0
     await withTaskGroup(of: Bool.self) { group in
       func launch() {
@@ -153,7 +165,8 @@ public enum Mold {
           autoreleasepool {
             _ = emit(.started(source: lead))
             do {
-              let outputs = try job.perform(piece.inputs, to: piece.target, into: folder)
+              let outputs = try piece.size.map { try job.resize(piece.inputs[0], to: $0, into: folder) }
+                ?? job.perform(piece.inputs, to: piece.target, into: folder)
               // Stopped while the files were being put in place: nobody will hear of them, so they must not stay.
               if !emit(.finished(source: lead, outputs: outputs)) {
                 for output in outputs { try? FileManager.default.removeItem(at: output) }

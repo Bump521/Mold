@@ -62,12 +62,13 @@ enum Media {
 
   // MARK: FFmpeg
 
-  private struct Info {
+  struct Info {
     var video: String?, audio: String?, subtitles: [String] = []
     var pixels = "", tag = "", duration = 0.0, rate = 0, bits = 0, channels = 0
+    var width = 0, height = 0, frames = 0.0, audioBits = 0, cover = false  // as seen, per second, per second
   }
 
-  private static func probe(_ s: Source, _ job: Job) throws -> Info {
+  static func probe(_ s: Source, _ job: Job) throws -> Info {
     let unreadable = Failure("\(s.name) is damaged or in a format Mold can't read.")
     let data: Data
     do {
@@ -81,20 +82,38 @@ enum Media {
       switch stream["codec_type"] as? String {
       case "video":
         // Cover art counts as a video stream; skip it.
-        if (stream["disposition"] as? [String: Any])?["attached_pic"] as? Int == 1 || info.video != nil { continue }
+        if (stream["disposition"] as? [String: Any])?["attached_pic"] as? Int == 1 { info.cover = true; continue }
+        if info.video != nil { continue }
         info.video = codec
         info.pixels = stream["pix_fmt"] as? String ?? ""
         info.tag = stream["codec_tag_string"] as? String ?? ""
+        (info.width, info.height) = seen(stream)
+        info.frames = ratio(stream["avg_frame_rate"]) ?? ratio(stream["r_frame_rate"]) ?? 0
       case "audio" where info.audio == nil:
         info.audio = codec
         info.rate = Int(stream["sample_rate"] as? String ?? "") ?? 0
         info.channels = stream["channels"] as? Int ?? 0
+        info.audioBits = Int(stream["bit_rate"] as? String ?? "") ?? 0
         info.bits = Int(stream["bits_per_raw_sample"] as? String ?? "") ?? stream["bits_per_sample"] as? Int ?? 0
       case "subtitle": info.subtitles.append(codec)
       default: break
       }
     }
     return info
+  }
+
+  /// "30000/1001" or "4:3".
+  private static func ratio(_ value: Any?) -> Double? {
+    let parts = (value as? String ?? "").split(whereSeparator: { $0 == "/" || $0 == ":" }).compactMap { Double($0) }
+    return parts.count == 2 && parts[0] > 0 && parts[1] > 0 ? parts[0] / parts[1] : nil
+  }
+
+  /// The size on screen: after rotation, and with square pixels.
+  private static func seen(_ stream: [String: Any]) -> (Int, Int) {
+    let w = stream["width"] as? Int ?? 0, h = stream["height"] as? Int ?? 0
+    let wide = Int((Double(w) * (ratio(stream["sample_aspect_ratio"]) ?? 1)).rounded())
+    let turn = (stream["side_data_list"] as? [[String: Any]])?.compactMap { ($0["rotation"] as? NSNumber)?.intValue }.first ?? 0
+    return turn % 180 == 0 ? (wide, h) : (h, wide)
   }
 
   private static func encode(_ s: Source, _ target: String, _ out: URL, _ job: Job) throws {
@@ -167,7 +186,7 @@ enum Media {
     }
   }
 
-  private static func audioForVideo(_ i: Info, _ target: String, _ q: Double) -> [String] {
+  static func audioForVideo(_ i: Info, _ target: String, _ q: Double) -> [String] {
     guard let codec = i.audio else { return [] }
     let copyable: Set<String>
     switch target {
@@ -193,7 +212,7 @@ enum Media {
     }
   }
 
-  private static func subtitleArguments(_ i: Info, _ target: String) -> [String] {
+  static func subtitleArguments(_ i: Info, _ target: String) -> [String] {
     let text: Set<String> = ["subrip", "ass", "ssa", "mov_text", "webvtt", "text"]
     guard !i.subtitles.isEmpty, i.subtitles.allSatisfy(text.contains) else { return [] }
     switch target {

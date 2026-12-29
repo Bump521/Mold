@@ -180,6 +180,7 @@ final class WheelInputView: NSView {
     guard model.isOpen else { return }
     let keys = event.modifierFlags
     guard !keys.contains(.command) else { return super.keyDown(with: event) }
+    guard !model.takeSizeKey(event) else { return }
     switch event.keyCode {
     case 123: move { model.moveHighlight(toward: .left) }
     case 124: move { model.moveHighlight(toward: .right) }
