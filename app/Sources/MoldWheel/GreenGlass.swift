@@ -15,6 +15,8 @@ enum GreenGlass {
     let edge: CGImage
     /// Light falling ahead of that edge.
     let glow: CGImage
+    /// A bead of the same glass with a glow around it, as wide as the whole picture.
+    let spark: CGImage
   }
 
   private static let painted = Mutex<[Bool: Art]>([:])
@@ -82,21 +84,28 @@ enum GreenGlass {
       guard y > 0, x > -4 else { return .zero }
       return SIMD4(isDark ? lit : body, (isDark ? 0.45 : 0.40) * exp(-max(x, 0) / 10))
     }
-    return Art(ring: ring, edge: edge, glow: glow)
+    let spark = image(side: 24, within: 0...12) { x, y in
+      let r = simd_length(SIMD2(x, y)) / 6
+      let bead = simd_clamp((1 - r) * 6 + 0.5, 0, 1)
+      let light = exp(-simd_length_squared(SIMD2(x + 1.8, y - 2.2)) / 7)
+      let around = 0.5 * exp(-max(r - 1, 0) * 3.2) * simd_clamp((2 - r) * 2, 0, 1)
+      return SIMD4(mix(mix(body, lit, 0.35), [1, 1, 1], light * 0.75 * bead), max(bead * 0.96, around))
+    }
+    return Art(ring: ring, edge: edge, glow: glow, spark: spark)
   }
 
   private static func mix(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ t: Float) -> SIMD3<Float> { a + (b - a) * t }
 
   /// `pixel` gets a point measured from the centre, y up, and returns a colour and its opacity.
-  private static func image(_ pixel: (Float, Float) -> SIMD4<Float>) -> CGImage {
+  /// It is only asked for points at a distance `within` these.
+  private static func image(side: Int = side, within: ClosedRange<Float> = (inner - 2)...(outer + 2), _ pixel: (Float, Float) -> SIMD4<Float>) -> CGImage {
     let count = side * scale, middle = Float(side) / 2
     var bytes = [UInt8](repeating: 0, count: count * count * 4)
     for row in 0..<count {
       let y = middle - (Float(row) + 0.5) / Float(scale)
       for column in 0..<count {
         let x = (Float(column) + 0.5) / Float(scale) - middle
-        let distance = x * x + y * y
-        guard distance < (outer + 2) * (outer + 2), distance > (inner - 2) * (inner - 2) else { continue }
+        guard within.contains((x * x + y * y).squareRoot()) else { continue }
         let value = simd_clamp(pixel(x, y), .zero, .one)
         let at = (row * count + column) * 4
         for channel in 0..<3 { bytes[at + channel] = UInt8(value[channel] * value.w * 255 + 0.5) }

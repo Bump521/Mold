@@ -215,7 +215,9 @@ public enum WheelMotion {
   public static let turnDuration = 0.28
   public static let closeDuration = 0.16
   /// The green's last stretch round the circle once the files are saved.
-  public static let fillDuration = 0.5
+  public static let fillDuration = 0.42
+  /// From then until the results show. The donut pops out in it.
+  public static let popPause = 0.13
 
   /// Grows from almost nothing, and is full size by half way. From then on finished
   /// slices do not change, so each frame only redraws the leading edge.

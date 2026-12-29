@@ -560,7 +560,7 @@ public final class WheelModel {
       if failures.isEmpty, !outputs.isEmpty, !isCutShort {
         // The files are already saved; this only lets the green close the circle. A click skips it.
         isFinishing = true
-        try? await Task.sleep(for: .seconds(WheelMotion.fillDuration + 0.05))
+        try? await Task.sleep(for: .seconds(WheelMotion.fillDuration + WheelMotion.popPause))
       }
       note = nil
       trail = []

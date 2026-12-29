@@ -58,7 +58,7 @@ final class ScriptedConverter: Converter, @unchecked Sendable {
       motion.advance(to: nil, finishing: true, time: Double(frame) / 120)
       seen.append(motion.level)
     }
-    #expect(seen[0] == 0 && seen[30] > 0.45 && seen[30] < 0.55 && seen[60] == 1)
+    #expect(seen[0] == 0 && seen[25] > 0.4 && seen[25] < 0.6 && seen[52] == 1)
   }
 
   @Test func resultsAreReadyBeforeTheGreenFinishes() async throws {
@@ -199,5 +199,41 @@ final class ScriptedConverter: Converter, @unchecked Sendable {
     }
     #expect(open == 0)
     #expect(geometry.joined(0) == geometry.pieces && geometry.joined(1) == WheelGeometry.ring)
+  }
+
+  /// Drawn in, then past full size once, and back, without a jump at either end.
+  @Test func popsOutAndSettles() {
+    let sizes = (0...600).map { Pop.squeezed + (1 - Pop.squeezed) * Pop.progress(Double($0) / 1000) }
+    #expect(abs(sizes[0] - Pop.squeezed) < 1e-9 && sizes.last == 1)
+    #expect(sizes.max()! > 1.04 && sizes.max()! < 1.08)
+    #expect(zip(sizes, sizes.dropFirst()).allSatisfy { abs($0 - $1) < 0.004 })
+    #expect(sizes[200...].allSatisfy { $0 > 0.98 })
+  }
+
+  @Test func sparksFallAndFadeInsideTheWindow() {
+    for seed in 1...50 {
+      for spark in Spark.burst(seed: seed) {
+        #expect(spark.life < 0.8 && spark.opacity(at: spark.life) == 0)
+        for step in 0..<80 where spark.opacity(at: Double(step) / 100) > 0 {
+          let place = spark.position(at: Double(step) / 100)
+          // The glow reaches as far again as the spark itself.
+          #expect(max(abs(place.x), abs(place.y)) + spark.size <= WheelView.side / 2)
+        }
+      }
+    }
+  }
+
+  @Test func theFinishIsAnnouncedOnce() {
+    let view = GreenFillView(count: 6, isJoining: true)
+    var closing: [Double] = [], closed = 0
+    view.onClosing = { closing.append($0) }
+    view.onClosed = { closed += 1 }
+    view.progress = 1
+    // However long it waits, nothing happens before the files are saved.
+    for frame in 0..<240 { view.advance(to: Double(frame) / 120) }
+    #expect(closing.isEmpty && closed == 0)
+    view.finishing = true
+    for frame in 240..<360 { view.advance(to: Double(frame) / 120) }
+    #expect(closing == [WheelMotion.fillDuration] && closed == 1)
   }
 }

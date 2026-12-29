@@ -10,6 +10,8 @@ struct FillMotion {
   private var clock = 0.0
   private var last: Double?
   private var finish: (time: Double, level: Double, speed: Double)?
+  /// How long closing the circle takes, once that has begun.
+  private(set) var closing: Double?
 
   /// Before the finish, the green stops just short of a full circle.
   static let ceiling = 0.96
@@ -47,6 +49,7 @@ struct FillMotion {
     let left = 1 - from.level
     // Already fast and nearly there: arrive sooner instead of braking hard.
     let duration = min(WheelMotion.fillDuration, 3 * left / max(from.speed, 0.001))
+    closing = duration
     let t = WheelMotion.clamp((clock - from.time) / duration)
     level = from.level + left * t * t * (3 - 2 * t) + from.speed * duration * t * (1 - t) * (1 - t)
   }
@@ -62,6 +65,9 @@ struct GreenFill: NSViewRepresentable {
   var progress: Double?
   var finishing: Bool
   var isPaused: Bool
+  /// The circle starts to close, and will take this long.
+  var onClosing: (Double) -> Void
+  var onClosed: () -> Void
 
   func makeNSView(context: Context) -> GreenFillView { GreenFillView(count: count, isJoining: isJoining) }
 
@@ -69,6 +75,8 @@ struct GreenFill: NSViewRepresentable {
     view.progress = progress
     view.finishing = finishing
     view.isPaused = isPaused
+    view.onClosing = onClosing
+    view.onClosed = onClosed
     view.isDark = context.environment.colorScheme == .dark
   }
 
@@ -79,6 +87,8 @@ final class GreenFillView: NSView {
   var progress: Double?
   var finishing = false
   var isPaused = false { didSet { link?.isPaused = isPaused } }
+  var onClosing: ((Double) -> Void)?
+  var onClosed: (() -> Void)?
   var isDark: Bool? { didSet { if isDark != oldValue { paint() } } }
 
   private let geometry: WheelGeometry
@@ -152,7 +162,15 @@ final class GreenFillView: NSView {
     last = time
     motion.advance(to: progress, finishing: finishing, time: time)
     draw()
-    if motion.level >= 1 { stop() }
+    if let closing = motion.closing {
+      onClosing?(closing)
+      onClosing = nil
+    }
+    if motion.level >= 1 {
+      stop()
+      onClosed?()
+      onClosed = nil
+    }
   }
 
   private func draw() {

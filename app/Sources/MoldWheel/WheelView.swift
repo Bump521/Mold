@@ -33,7 +33,7 @@ struct Tone {
 
 public struct WheelView: View {
   /// The window: the wheel and the text above or below it.
-  public static let side: CGFloat = 460
+  public nonisolated static let side: CGFloat = 460
   /// The drawing area of the wheel itself, in the middle of the window.
   static let ring: CGFloat = 420
   /// How far the text can reach from the wheel's centre. With less room than this under it, it goes above.
@@ -46,6 +46,10 @@ public struct WheelView: View {
   @State private var turning = 1.0
   /// 1 when the slices have grown together for converting.
   @State private var joining = 0.0
+  /// The size of the donut as a conversion finishes: drawn in, then popping out.
+  @State private var pulse = 1.0
+  /// The conversion whose sparks are flying.
+  @State private var sparking: Int?
   @State private var openedAt = ContinuousClock.now
 
   public init(model: WheelModel) { self.model = model }
@@ -69,21 +73,30 @@ public struct WheelView: View {
       } else {
         GlassRing(
           opening: opening, turning: turning, returnedTo: model.returnedTo, slices: isConverting ? model.filling : model.slices,
-          highlighted: model.highlighted, pressed: model.pressed, isDropTarget: model.isDropTarget, joining: isConverting ? joining : nil
+          highlighted: model.highlighted, pressed: model.pressed, isDropTarget: model.isDropTarget, joining: isConverting ? joining : nil, pulse: pulse
         )
       }
       ZStack {
         if isConverting {
-          GreenFill(count: model.filling.count, isJoining: !reduceMotion, progress: model.progress, finishing: model.isFinishing, isPaused: !model.isOpen)
+          GreenFill(
+            count: model.filling.count, isJoining: !reduceMotion, progress: model.progress, finishing: model.isFinishing, isPaused: !model.isOpen,
+            onClosing: squeeze, onClosed: pop
+          )
             .id(model.run)
             .transition(.asymmetric(insertion: .identity, removal: .opacity))
         }
       }
       // A fixed size, so the green stays in place while it fades out.
       .frame(width: Self.ring, height: Self.ring)
-      .modifier(WheelScale(opening: opening))
+      .modifier(WheelScale(opening: opening, pulse: pulse))
       .animation(.easeOut(duration: WheelMotion.turnDuration), value: isConverting)
       HoleSymbol(hole: model.hole).modifier(WheelScale(opening: opening))
+      if let sparking {
+        Sparks(seed: sparking, isShown: model.isOpen) { self.sparking = nil }
+          .frame(width: Self.side, height: Self.side)
+          .id(sparking)
+          .accessibilityHidden(true)
+      }
       if let text = model.caption, opening >= 1 {
         Caption(text: text, isSentence: isMessage, isAbove: model.isCaptionAbove).transition(.opacity)
       }
@@ -108,6 +121,8 @@ public struct WheelView: View {
         return withAnimation(reduceMotion ? nil : .linear(duration: WheelMotion.turnDuration)) { joining = 1 }
       }
       joining = 0
+      // The rest of the finish was skipped.
+      if pulse < 1 { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { pulse = 1 } }
       // A page set just as the wheel opens is swept in by the opening. A second animation would speed that up.
       guard model.isOpen, !reduceMotion, ContinuousClock.now - openedAt > .milliseconds(100) else { return }
       turning = 0
@@ -116,6 +131,18 @@ public struct WheelView: View {
   }
 
   private var isConverting: Bool { model.page == .converting }
+
+  /// The circle only closes when every file was saved, so nothing else ends in a pop.
+  private func squeeze(closingIn duration: Double) {
+    guard isConverting, !reduceMotion else { return }
+    withAnimation(Pop.squeeze(closingIn: duration)) { pulse = Pop.squeezed }
+  }
+
+  private func pop() {
+    guard isConverting, !reduceMotion else { return }
+    withAnimation(Animation(PopAnimation())) { pulse = 1 }
+    sparking = model.run
+  }
 
   /// Whether the text is a message to read, not a file's name.
   private var isMessage: Bool {
@@ -236,19 +263,21 @@ struct GlassRing: View, @preconcurrency Animatable {
   var isDropTarget: Bool
   /// While converting: how far the slices have grown together into one ring.
   var joining: Double?
+  var pulse = 1.0
 
-  var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
-    get { AnimatablePair(AnimatablePair(opening, turning), joining ?? 0) }
+  var animatableData: AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> {
+    get { AnimatablePair(AnimatablePair(opening, turning), AnimatablePair(joining ?? 0, pulse)) }
     set {
       opening = newValue.first.first
       turning = newValue.first.second
-      if joining != nil { joining = newValue.second }
+      if joining != nil { joining = newValue.second.first }
+      pulse = newValue.second.second
     }
   }
 
   var body: some View {
     if let joining {
-      JoinedRing(slices: slices, joining: joining, scale: opening > 0.001 ? WheelMotion.scale(opening) : 0.001)
+      JoinedRing(slices: slices, joining: joining, scale: opening > 0.001 ? WheelMotion.scale(opening) * pulse : 0.001)
     } else {
       ring
     }
@@ -256,7 +285,7 @@ struct GlassRing: View, @preconcurrency Animatable {
 
   private var ring: some View {
     let geometry = WheelGeometry(count: slices.count)
-    let scale = WheelMotion.scale(opening)
+    let scale = WheelMotion.scale(opening) * pulse
     let opened = WheelMotion.sweep(opening) * WheelGeometry.turn
     let labels = LabelFit.page(slices)
     let sweep = min(opened, WheelMotion.sweep(turning) * WheelGeometry.turn)
@@ -412,14 +441,15 @@ struct SliceLabel: View {
 /// Grows and shrinks its content together with the glass.
 struct WheelScale: ViewModifier, @preconcurrency Animatable {
   var opening: Double
+  var pulse = 1.0
 
-  var animatableData: Double {
-    get { opening }
-    set { opening = newValue }
+  var animatableData: AnimatablePair<Double, Double> {
+    get { AnimatablePair(opening, pulse) }
+    set { opening = newValue.first; pulse = newValue.second }
   }
 
   func body(content: Content) -> some View {
-    content.scaleEffect(WheelMotion.scale(opening)).opacity(opening > 0.001 ? 1 : 0)
+    content.scaleEffect(WheelMotion.scale(opening) * pulse).opacity(opening > 0.001 ? 1 : 0)
   }
 }
 

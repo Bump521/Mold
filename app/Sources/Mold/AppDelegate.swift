@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       quit(after: 0.5)
     case .finished:
       // Leaves time for the notification.
-      quit(after: WheelMotion.fillDuration + 0.5)
+      quit(after: WheelMotion.fillDuration + WheelMotion.popPause + 0.45)
     }
     return .terminateLater
   }
