@@ -66,11 +66,39 @@ extension Mold {
 ```
 
 `Measure` has the file's `bytes`, `width` and `height`, whether `canLimitBytes` and `canScale` hold for it,
-`smallestBytes` and `longestSide`.
+`smallestBytes` and `longestSide`. Check both flags: lossless audio has a measure with both of them false.
+
+| Files | Limit the bytes | Width, height, percent |
+| --- | --- | --- |
+| JPEG, HEIC, AVIF, JPEG 2000 | yes: lower quality first, then fewer pixels | yes |
+| PNG, GIF, TIFF, BMP, TGA, OpenEXR, WebP, JPEG XL | yes: fewer pixels | yes |
+| PDF | yes: its pictures are saved again as JPEG with fewer pixels | no |
+| MP4, M4V, MOV, MKV, WebM, AVI, WMV, MPEG-2, FLV, MPEG-TS | yes, with FFmpeg | yes, with FFmpeg |
+| MP3, M4A and AAC, OGG and Opus, WMA, AC-3 | yes, with FFmpeg | no |
+| WAV, FLAC, AIFF, CAF, Apple Lossless and other lossless audio | no | no |
+
+`measure` returns nil for everything else: ICO, ICNS, PSD, SVG and raw photos, animated WebP and JPEG XL,
+documents, data, archives, folders, fonts, 3D and subtitles.
+Without FFmpeg it also returns nil for video and for audio that isn't lossless.
 
 - Proportions are always kept. A given width decides the height, and the other way round.
-- `bytes` is a limit for each file, never a total. A file already under it is copied unchanged.
+- Width and height are as seen, after a photo's rotation. The rotation is then in the pixels.
+- Video needs even numbers, so a width of 1081 gives 1080. The file name still says 1081. At least 16 pixels.
+- `bytes` is a limit for each file, never a total. A file already under it is copied unchanged, and so is
+  a file that already has the given width or height.
 - A file that can't get under the limit fails, with a message that says how small it can get.
+- `smallestBytes` is 0 for images and PDFs: only trying can tell. For audio and video it is an estimate from
+  the duration, and a limit under it fails at once.
+- `longestSide` is what the format can store, or less when more would take too much memory: 200 million pixels
+  for all frames together. A larger size fails with a message.
+- A limited video gets fewer pixels, at most 30 frames per second and thinner sound when the limit asks for it.
+  ProRes becomes HEVC inside the same MOV.
+- A PDF keeps its text, links, chapters, notes, form fields and title. Attached files, page labels and
+  accessibility tags are lost, because macOS doesn't write them. A signature stops being valid.
+  Transparent pictures in it get fewer pixels but stay lossless.
+- A PDF with a password has a measure, and fails with a message that says what to do.
+- The result has the size behind its name: `photo under 25 MB.jpg`, `photo 1080px wide.jpg`,
+  `photo 720px tall.jpg`, `photo 50%.jpg`.
 
 ## Command line
 
@@ -84,6 +112,14 @@ mold-cli convert <files...> --to <id> --out <dir> [--quality 0.85] [--combine]
   {"event":"finished","source":"/a/b.heic","outputs":["/out/b.png"]}
   {"event":"failed","source":"/a/c.heic","message":"..."}
   {"event":"done","succeeded":1,"failed":1}
+
+mold-cli measure <files...>
+  {"files":[{"source":"/a/b.jpg","resizable":true,"bytes":2400000,"width":4032,"height":3024,
+    "canLimitBytes":true,"canScale":true,"smallestBytes":0,"longestSide":16329}, {"source":"/a/c.txt","resizable":false}]}
+
+mold-cli resize <files...> --out <dir> [--quality 0.85] and one of
+    --max-bytes N | --width N | --height N | --percent N
+  the same events as convert
 ```
 
 Paths in the JSON are absolute. Exit code: 0 all succeeded, 1 something
