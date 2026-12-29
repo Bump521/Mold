@@ -9,7 +9,7 @@ enum Images {
     "gif": "com.compuserve.gif", "bmp": "com.microsoft.bmp", "jp2": "public.jpeg-2000", "ico": "com.microsoft.ico",
     "icns": "com.apple.icns", "psd": "com.adobe.photoshop-image", "tga": "com.truevision.tga-image", "exr": "com.ilm.openexr-image",
   ]
-  private static let lossy: Set<String> = ["jpg", "heic", "avif", "jp2"]
+  static let lossy: Set<String> = ["jpg", "heic", "avif", "jp2"]
   private static let opaque: Set<String> = ["jpg", "bmp"]
   /// Containers whose extra images are frames or pages, not sizes or thumbnails.
   private static let sequences: Set<String> = ["gif", "png", "webp", "tiff", "heics"]
@@ -37,7 +37,7 @@ enum Images {
     return [Output(file: out, stem: s.stem, ext: target)]
   }
 
-  private static func jpegXL(_ image: CGImage, to out: URL, _ s: Source, _ job: Job) throws {
+  static func jpegXL(_ image: CGImage, to out: URL, _ s: Source, _ job: Job) throws {
     let w = image.width, h = image.height, alpha = hasAlpha(image), n = alpha ? 4 : 3
     let c = try canvas(w, h)
     c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
@@ -98,7 +98,7 @@ enum Images {
     (CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyPixelWidth] as? Int ?? 0
   }
 
-  private static func delay(_ p: [CFString: Any]) -> Double {
+  static func delay(_ p: [CFString: Any]) -> Double {
     for key in [kCGImagePropertyGIFDictionary, kCGImagePropertyPNGDictionary, kCGImagePropertyWebPDictionary, kCGImagePropertyHEICSDictionary] {
       guard let d = p[key] as? [String: Any] else { continue }
       if let v = (d["UnclampedDelayTime"] ?? d["DelayTime"]) as? Double, v > 0 { return v }

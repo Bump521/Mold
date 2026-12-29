@@ -57,8 +57,9 @@ public enum Mold {
     return stream
   }
 
-  private static func run(
-    _ files: [URL], _ target: String, _ folder: URL, _ options: Options,
+  /// With a size, each file is brought to it and `target` is ignored.
+  static func run(
+    _ files: [URL], _ target: String, _ folder: URL, _ options: Options, size: Size? = nil,
     emit: @escaping @Sendable (Event) -> Bool
   ) async {
     let sources = files.map(Source.init)
@@ -75,14 +76,14 @@ public enum Mold {
     }
 
     let heavy = sources.contains { $0.group == .video }
-    let width = heavy ? 2 : max(2, ProcessInfo.processInfo.activeProcessorCount)
+    let width = heavy ? 2 : size != nil ? 4 : max(2, ProcessInfo.processInfo.activeProcessorCount)
     var succeeded = 0, failed = 0, next = 0
     await withTaskGroup(of: Bool.self) { group in
       func launch() {
         guard next < jobs.count, !Task.isCancelled else { return }
         let inputs = jobs[next]
         next += 1
-        group.addTask { await runJob(inputs, target, folder, options, emit) }
+        group.addTask { await runJob(inputs, target, folder, options, size, emit) }
       }
       for _ in 0..<width { launch() }
       while let ok = await group.next() {
@@ -94,7 +95,7 @@ public enum Mold {
   }
 
   private static func runJob(
-    _ inputs: [Source], _ target: String, _ folder: URL, _ options: Options,
+    _ inputs: [Source], _ target: String, _ folder: URL, _ options: Options, _ size: Size?,
     _ emit: @escaping @Sendable (Event) -> Bool
   ) async -> Bool {
     let lead = inputs[0].url
@@ -106,7 +107,7 @@ public enum Mold {
           autoreleasepool {
             _ = emit(.started(source: lead))
             do {
-              let outputs = try job.perform(inputs, to: target, into: folder)
+              let outputs = try size.map { try job.resize(inputs[0], to: $0, into: folder) } ?? job.perform(inputs, to: target, into: folder)
               // Stopped while the files were being put in place: nobody will hear of them, so they must not stay.
               if !emit(.finished(source: lead, outputs: outputs)) {
                 for output in outputs { try? FileManager.default.removeItem(at: output) }
