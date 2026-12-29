@@ -21,5 +21,8 @@ Symphonia (MPL 2.0)
   under the Mozilla Public License 2.0 at https://github.com/pdeljanov/Symphonia
   and at https://crates.io/crates/symphonia.
 
+Independent JPEG Group
+  This software is based in part on the work of the Independent JPEG Group.
+
 FFmpeg is not part of Mold. If you install it yourself, Mold runs it as a
 separate program under its own license.

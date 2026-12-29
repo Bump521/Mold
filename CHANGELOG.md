@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2
 
+- While a file converts, the wheel is one whole ring that fills with green. It pops and throws a few sparks when everything is saved
 - Several files can become different formats in one go. Turn off Apply to All under the wheel, or press A, to pick file by file
 - By Kind picks one format for each kind of file when songs, photos and others are mixed
 - Skip leaves a file out, and a review page shows every pick before the conversion starts
