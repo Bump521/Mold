@@ -19,6 +19,7 @@ struct LabelFit: Equatable {
   private static var known: [[String]: LabelFit] = [:]
 
   static func page(_ slices: [Slice]) -> LabelFit {
+    if slices.first?.action == .size(.go) { return pad }
     let key = slices.map { "\($0.isOn ? "✓" : $0.isName ? "n" : $0.symbol == nil ? "-" : "+")\($0.title)\n\($0.detail ?? "")" }
     if let fit = known[key] { return fit }
     // Any option on this page can be chosen next, so each leaves room for the checkmark.
@@ -157,6 +158,12 @@ struct LabelLayout: Equatable {
     if let detail {
       add(detail, Self.font(detailSize, .medium), detailSize, baseline - lineHeight + detailHeight, isDetail: true)
     }
+  }
+
+  /// Only a symbol, centred by itself.
+  init(symbol: InkedSymbol) {
+    icon = Icon(image: symbol.image, center: symbol.offset)
+    boxes = [CGRect(x: -symbol.ink.width / 2, y: -symbol.ink.height / 2, width: symbol.ink.width, height: symbol.ink.height)]
   }
 
   private mutating func add(_ text: String, _ font: NSFont, _ size: CGFloat, _ baseline: CGFloat, isDetail: Bool = false) {

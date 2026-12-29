@@ -28,8 +28,10 @@ private struct WheelElements: View {
     let geometry = WheelGeometry(count: slices.count)
     ZStack {
       ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
-        let place = Piece(start: geometry.start + Double(index) * geometry.width, sweep: geometry.width, scale: 1)
         let label = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
+        // The box round a narrow slice reaches over its neighbours, so on the number pad it is a spot round the digit.
+        let place = slices.count > WheelModel.maxSlices
+          ? AnyShape(Spot(center: label)) : AnyShape(Piece(start: geometry.start + Double(index) * geometry.width, sweep: geometry.width, scale: 1))
         let frame = place.path(in: .zero).boundingRect
         Button(slice.title) { act { model.press(index) } }
           .accessibilityLabel(slice.spokenTitle)
@@ -60,10 +62,18 @@ private struct WheelElements: View {
   }
 }
 
+private struct Spot: Shape {
+  var center: CGPoint
+
+  func path(in rect: CGRect) -> Path {
+    Path(ellipseIn: CGRect(x: rect.midX + center.x, y: rect.midY + center.y, width: 0, height: 0).insetBy(dx: -24, dy: -24))
+  }
+}
+
 extension Slice {
   /// Symbols such as ⌃ don't read well.
   fileprivate var spokenTitle: String {
-    if case .setShortcut(let shortcut) = action { shortcut.spokenName } else { title }
+    if case .setShortcut(let shortcut) = action { shortcut.spokenName } else { title.replacingOccurrences(of: "px", with: "pixels") }
   }
 
   /// What the slice stands at, or why its file failed.
@@ -109,7 +119,7 @@ extension WheelModel {
 @MainActor
 final class WheelSpeaker {
   private struct Moment: Sendable {
-    var turn: Int, run: Int, page: WheelModel.Page, title: String, news: String?, note: String?, ending: String, isOpen: Bool
+    var turn: Int, run: Int, page: WheelModel.Page, title: String, news: String?, note: String?, typed: String, ending: String, isOpen: Bool
 
     @MainActor init(_ model: WheelModel) {
       turn = model.turn
@@ -118,6 +128,7 @@ final class WheelSpeaker {
       title = model.pageTitle
       news = model.news
       note = model.note
+      typed = model.sizing.typed
       ending = model.wasStopped ? "Conversion stopped" : model.outputs.isEmpty ? "Conversion failed" : "Conversion finished"
       isOpen = model.isOpen
     }
@@ -150,6 +161,8 @@ final class WheelSpeaker {
     guard let last, last.isOpen, now.isOpen else { return }
     if let note = now.note {
       say(note, .high)
+    } else if now.turn == last.turn, now.typed != last.typed, let news = now.news {
+      say(news, .high)
     } else if now.turn != last.turn {
       let hasEnded = now.page == .done && now.run != shownRun
       let title = hasEnded ? now.ending : now.title

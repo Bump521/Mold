@@ -57,6 +57,7 @@ public struct WheelView: View {
   /// Does the one-time measuring and drawing ahead of time, so the first opening starts at once.
   public static func prepare(for model: WheelModel) {
     _ = LabelFit.page(model.slices)
+    _ = LabelFit.pad
     HoleSymbol.prepare()
   }
 
@@ -97,7 +98,9 @@ public struct WheelView: View {
           .id(sparking)
           .accessibilityHidden(true)
       }
-      if let text = model.caption, opening >= 1 {
+      if let prompt = model.sizePrompt {
+        if opening >= 1 { SizeCaption(prompt: prompt, all: model.sizePrompts, isAbove: model.isCaptionAbove).transition(.opacity) }
+      } else if let text = model.caption, opening >= 1 {
         Caption(text: text, isSentence: isMessage, isAbove: model.isCaptionAbove).transition(.opacity)
       }
     }

@@ -10,6 +10,7 @@ public struct Slice: Identifiable, Equatable, Sendable {
     /// Several files that don't all become the same: picking for each kind, leaving files out,
     /// changing one of the choices on the review page, and starting.
     case byKind, skip, choice(Int), convertAll
+    case size(SizeStep)
     case show, copy, another, startOver
     case errors, error(Failure), copyErrors
   }
@@ -77,6 +78,7 @@ public final class WheelModel {
     case reading, formats(group: String?, offset: Int)
     /// Every choice made for several files, before they are converted.
     case review(offset: Int)
+    case size(SizePage)
     case converting, done, errors(offset: Int)
   }
 
@@ -103,6 +105,9 @@ public final class WheelModel {
   public private(set) var returnedTo: Int?
   public private(set) var files: [URL] = []
   public private(set) var formats: [Format] = []
+  /// How big the files are that can be brought to a size.
+  private(set) var measures: [URL: FileMeasure] = [:]
+  var sizing = Sizing()
   /// What the conversion on show has saved, growing as each file is done.
   public private(set) var outputs: [URL] = []
   public private(set) var failures: [Failure] = []
@@ -149,7 +154,7 @@ public final class WheelModel {
   public var quality: Double { didSet { defaults.set(quality, forKey: "quality") } }
 
   @ObservationIgnored public weak var host: (any WheelHost)?
-  @ObservationIgnored private let converter: any Converter
+  @ObservationIgnored let converter: any Converter
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private var work: Task<Void, Never>?
   /// The way back: each page passed through, and the slice pressed there.
@@ -162,6 +167,8 @@ public final class WheelModel {
   @ObservationIgnored private var target = ""
   /// The files the results on show were made from, how many of them were saved, and the name of the folder.
   @ObservationIgnored private var converted: (files: [URL], saved: Int, folder: String) = ([], 0, "")
+  /// What a single file became after a limit in bytes, such as "1.9 MB".
+  private(set) var outcome: String?
 
   public init(converter: any Converter, defaults: UserDefaults = .standard) {
     self.converter = converter
@@ -206,6 +213,8 @@ public final class WheelModel {
       errorSlices(offset: offset)
     case .review:
       []
+    case .size(let page):
+      sizeSlices(page)
     case .reading, .converting:
       []
     case .formats(let group, let offset):
@@ -254,7 +263,8 @@ public final class WheelModel {
     let all = entries
     let page = { Page.formats(group: group, offset: $0) }
     if let group { return paged(all.filter { Self.group(of: $0) == group }, offset: offset, page: page) }
-    guard all.count > Self.maxSlices else { return all }
+    let resize = resizeSlices
+    guard all.count + resize.count > Self.maxSlices else { return all + resize }
     var kinds: [String] = []
     for name in all.compactMap(Self.group(of:)) where !kinds.contains(name) { kinds.append(name) }
     // The engine lists a file's own kind first.
@@ -264,8 +274,8 @@ public final class WheelModel {
       return members.count == 1 ? members[0] : Slice(Self.groupTitle(name), nil, .group(name))
     }
     // With too many kinds to stand beside a format and More, they are paged like the formats.
-    guard others.count < Self.maxSlices - 1 else { return paged(own + others, offset: offset, page: page) }
-    return paged(own, then: others, offset: offset, page: page)
+    guard others.count + resize.count < Self.maxSlices - 1 else { return paged(own + others, then: resize, offset: offset, page: page) }
+    return paged(own, then: others + resize, offset: offset, page: page)
   }
 
   /// A page of `list`, with a last slice that opens the next page. The slices in `others` are on the first page only.
@@ -304,6 +314,7 @@ public final class WheelModel {
       offset == 0 ? "\(Self.groupTitle(group)) formats" : "More \(group == "model" ? "3D" : group) formats"
     case .converting: "Converting \(subject) to \(target)"
     case .review: "Review"
+    case .size(let page): sizeTitle(page)
     case .done: "Results"
     case .errors(let offset): offset == 0 ? "Errors" : "More errors"
     }
@@ -316,7 +327,7 @@ public final class WheelModel {
     // Also while the green closes the circle: the click ends that and shows the results, as stopping does.
     case .converting: .stop
     case .done: .close
-    case .quality, .settings, .shortcuts, .reading, .formats, .review, .errors: trail.isEmpty ? .close : .back
+    case .quality, .settings, .shortcuts, .reading, .formats, .review, .size, .errors: trail.isEmpty ? .close : .back
     }
   }
 
@@ -328,6 +339,7 @@ public final class WheelModel {
     case .settings: return settings.loginNotice
     case .shortcuts: return settings.shortcutNotice
     case .errors: return reason
+    case .size: return sizePrompt?.spoken
     case .reading, .formats: return subject
     case .converting: return "\(subject) to \(target)"
     case .done: return result
@@ -359,6 +371,7 @@ public final class WheelModel {
       return failures.first?.message ?? "Nothing was converted"
     }
     if !failures.isEmpty { return "\(outputs.count) saved to \(converted.folder)\(failed)" }
+    if let outcome { return "\(outcome), saved to \(converted.folder)" }
     return outputs.count == 1 ? "Saved to \(converted.folder)" : "\(outputs.count) files saved to \(converted.folder)"
   }
 
@@ -416,7 +429,8 @@ public final class WheelModel {
       let found = infos.dropFirst().reduce(infos.first?.formats ?? []) { all, next in all.filter(next.formats.contains) }
       guard !Task.isCancelled else { return }
       formats = found
-      if found.isEmpty {
+      measures = Dictionary(zip(urls, infos).compactMap { file, info in info.measure.map { (file, $0) } }, uniquingKeysWith: { first, _ in first })
+      if found.isEmpty, resizeSlices.isEmpty {
         if !goBack() { go(hadResults ? .done : .home) }
         note = urls.count == 1 ? "Mold can't convert this file" : "These files share no format"
       } else {
@@ -476,8 +490,9 @@ public final class WheelModel {
       } else {
         enter(next, from: index)
       }
-    case .format(let format): convert(to: format, title: format.title, combine: false, from: index)
-    case .combine: convert(to: formats.first { $0.id == "pdf" }!, title: "one PDF", combine: true, from: index)
+    case .format(let format): convert(Pick(files: files, format: format), from: index)
+    case .combine: convert(Pick(files: files, format: formats.first { $0.id == "pdf" }!, combine: true), title: "one PDF", from: index)
+    case .size(let step): take(step, from: index)
     case .byKind, .skip, .choice, .convertAll: break
     case .another: load(converted.files)
     case .startOver:
@@ -551,8 +566,8 @@ public final class WheelModel {
     page = .home
   }
 
-  private func convert(to format: Format, title: String, combine: Bool, from index: Int) {
-    target = title
+  func convert(_ pick: Pick, title: String? = nil, from index: Int) {
+    target = title ?? pick.format.title
     let earlier = (outputs, failures, wasStopped)
     outputs = []
     failures = []
@@ -562,9 +577,9 @@ public final class WheelModel {
     run += 1
     filling = slices
     enter(.converting, from: index)
-    let files = files, folderName = folderName
-    let stream = converter.convert([Pick(files: files, format: format, combine: combine)], into: folder, quality: quality)
-    let total = combine ? 1 : max(files.count, 1)
+    let files = pick.files, folderName = folderName
+    let stream = converter.convert([pick], into: folder, quality: quality)
+    let total = pick.combine ? 1 : max(files.count, 1)
     work = Task {
       var fractions: [URL: Double] = [:]
       var saved = 0
@@ -594,6 +609,7 @@ public final class WheelModel {
       }
       if !outputs.isEmpty { lastOutputs = outputs }
       converted = (files, saved, folderName)
+      outcome = await outcome(of: pick, outputs)
       wasStopped = isCutShort
       if failures.isEmpty, !outputs.isEmpty, !isCutShort {
         // The files are already saved; this only lets the green close the circle. A click skips it.
@@ -607,7 +623,7 @@ public final class WheelModel {
   }
 
   /// Opens a page from the slice that was pressed for it.
-  private func enter(_ next: Page, from index: Int) {
+  func enter(_ next: Page, from index: Int) {
     trail.append(Step(page: page, index: index))
     go(next)
   }
