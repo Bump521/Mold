@@ -168,18 +168,36 @@ final class ScriptedConverter: Converter, @unchecked Sendable {
     model.back()
   }
 
-  /// The painted green covers the slices, leaves the gaps clear and lets the glass show through.
-  @Test(arguments: [1, 2, 5, 8], [true, false]) func greenGlassMatchesTheSlices(count: Int, isDark: Bool) throws {
-    let image = GreenGlass.art(count: count, isDark: isDark).slices
+  /// The painted green covers the whole donut without a gap and lets the glass show through.
+  @Test(arguments: [true, false]) func greenGlassIsOneRing(isDark: Bool) throws {
+    let image = GreenGlass.art(isDark: isDark).ring
     let bytes = try #require(image.dataProvider?.data as Data?)
-    let geometry = WheelGeometry(count: count)
     func alpha(_ point: CGPoint) -> Double {
       Double(bytes[(Int((210 + point.y) * 2) * image.width + Int((210 + point.x) * 2)) * 4 + 3]) / 255
     }
-    for index in 0..<count {
-      let middle = alpha(WheelGeometry.point(angle: geometry.mid(index), radius: 105))
+    for step in 0..<720 {
+      let middle = alpha(WheelGeometry.point(angle: Double(step) * .pi / 360, radius: 105))
       #expect(middle > 0.6 && middle < 0.9)
     }
     #expect(alpha(.zero) == 0)
+  }
+
+  /// The gaps only ever get smaller, and end as the plain donut.
+  @Test(arguments: 1...8) func slicesGrowTogetherIntoOneRing(count: Int) {
+    let geometry = WheelGeometry(count: count)
+    let points = (0..<count).flatMap { index in
+      stride(from: 61.0, to: 150, by: 1).map { WheelGeometry.point(angle: geometry.start + Double(index) * geometry.width, radius: $0) }
+    }
+    var open = count == 1 ? 0 : points.count
+    for step in 0...100 {
+      let path = geometry.joined(Double(step) / 100)
+      let left = points.count { !path.contains($0) }
+      #expect(left <= open, "step \(step)")
+      #expect((0..<count).allSatisfy { path.contains(WheelGeometry.point(angle: geometry.mid($0), radius: 105)) })
+      #expect(!path.contains(.zero))
+      open = left
+    }
+    #expect(open == 0)
+    #expect(geometry.joined(0) == geometry.pieces && geometry.joined(1) == WheelGeometry.ring)
   }
 }

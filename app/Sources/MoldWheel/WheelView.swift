@@ -44,6 +44,8 @@ public struct WheelView: View {
   @Environment(\.colorScheme) private var scheme
   @State private var opening = 0.0
   @State private var turning = 1.0
+  /// 1 when the slices have grown together for converting.
+  @State private var joining = 0.0
   @State private var openedAt = ContinuousClock.now
 
   public init(model: WheelModel) { self.model = model }
@@ -67,12 +69,12 @@ public struct WheelView: View {
       } else {
         GlassRing(
           opening: opening, turning: turning, returnedTo: model.returnedTo, slices: isConverting ? model.filling : model.slices,
-          highlighted: model.highlighted, pressed: model.pressed, isDropTarget: model.isDropTarget, isBlank: isConverting
+          highlighted: model.highlighted, pressed: model.pressed, isDropTarget: model.isDropTarget, joining: isConverting ? joining : nil
         )
       }
       ZStack {
         if isConverting {
-          GreenFill(count: model.filling.count, progress: model.progress, finishing: model.isFinishing, isPaused: !model.isOpen)
+          GreenFill(count: model.filling.count, isJoining: !reduceMotion, progress: model.progress, finishing: model.isFinishing, isPaused: !model.isOpen)
             .id(model.run)
             .transition(.asymmetric(insertion: .identity, removal: .opacity))
         }
@@ -98,12 +100,16 @@ public struct WheelView: View {
       }
     }
     .onChange(of: model.turn) {
-      // Paint the green for this many slices before it can be needed.
-      if case .formats = model.page { GreenGlass.prepare(count: model.slices.count, isDark: scheme == .dark) }
+      // Paint the green before it can be needed.
+      if case .formats = model.page { GreenGlass.prepare(isDark: scheme == .dark) }
+      if isConverting {
+        turning = 1
+        joining = 0
+        return withAnimation(reduceMotion ? nil : .linear(duration: WheelMotion.turnDuration)) { joining = 1 }
+      }
+      joining = 0
       // A page set just as the wheel opens is swept in by the opening. A second animation would speed that up.
       guard model.isOpen, !reduceMotion, ContinuousClock.now - openedAt > .milliseconds(100) else { return }
-      // Converting keeps the slices where they are and only clears their labels.
-      guard !isConverting else { return turning = 1 }
       turning = 0
       withAnimation(.linear(duration: WheelMotion.turnDuration)) { turning = 1 }
     }
@@ -218,7 +224,7 @@ struct Piece: Shape {
   }
 }
 
-/// Every slice is its own piece of Liquid Glass; the desktop shows between them.
+/// Every slice is its own piece of Liquid Glass; the desktop shows between them. Only while files convert are they one.
 struct GlassRing: View, @preconcurrency Animatable {
   var opening: Double
   var turning: Double
@@ -228,15 +234,27 @@ struct GlassRing: View, @preconcurrency Animatable {
   var highlighted: Int?
   var pressed: Int?
   var isDropTarget: Bool
-  /// Slices without their labels.
-  var isBlank = false
+  /// While converting: how far the slices have grown together into one ring.
+  var joining: Double?
 
-  var animatableData: AnimatablePair<Double, Double> {
-    get { AnimatablePair(opening, turning) }
-    set { opening = newValue.first; turning = newValue.second }
+  var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
+    get { AnimatablePair(AnimatablePair(opening, turning), joining ?? 0) }
+    set {
+      opening = newValue.first.first
+      turning = newValue.first.second
+      if joining != nil { joining = newValue.second }
+    }
   }
 
   var body: some View {
+    if let joining {
+      JoinedRing(slices: slices, joining: joining, scale: opening > 0.001 ? WheelMotion.scale(opening) : 0.001)
+    } else {
+      ring
+    }
+  }
+
+  private var ring: some View {
     let geometry = WheelGeometry(count: slices.count)
     let scale = WheelMotion.scale(opening)
     let opened = WheelMotion.sweep(opening) * WheelGeometry.turn
@@ -245,7 +263,7 @@ struct GlassRing: View, @preconcurrency Animatable {
     let home = turning < 1 ? returnedTo.flatMap { slices.indices.contains($0) ? $0 : nil } : nil
     let returning = home.map { geometry.returning(to: $0, progress: WheelMotion.sweep(turning)) }
     // Spacing 0: neighbours stay separate buttons instead of melting together.
-    GlassEffectContainer(spacing: 0) {
+    return GlassEffectContainer(spacing: 0) {
       ZStack {
         ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
           let passed = sweep - Double(index) * geometry.width
@@ -253,7 +271,7 @@ struct GlassRing: View, @preconcurrency Animatable {
             if let part = returning[index] {
               GlassSlice(
                 slice: slice, label: labels.layouts[index],
-                isHot: highlighted == index && slice.isEnabled && index != home, isPressed: pressed == index, isDropTarget: isDropTarget, isBlank: isBlank,
+                isHot: highlighted == index && slice.isEnabled && index != home, isPressed: pressed == index, isDropTarget: isDropTarget,
                 start: part.start, sweep: part.sweep,
                 center: WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius), scale: scale,
                 shown: index == home ? WheelMotion.clamp((turning - 0.6) / 0.4) : WheelMotion.clamp((part.sweep / geometry.width - 0.45) / 0.55)
@@ -263,7 +281,7 @@ struct GlassRing: View, @preconcurrency Animatable {
           } else if opening > 0.001, passed > 0.02 {
             GlassSlice(
               slice: slice, label: labels.layouts[index],
-              isHot: highlighted == index && slice.isEnabled, isPressed: pressed == index, isDropTarget: isDropTarget, isBlank: isBlank,
+              isHot: highlighted == index && slice.isEnabled, isPressed: pressed == index, isDropTarget: isDropTarget,
               start: geometry.start + Double(index) * geometry.width, sweep: min(passed, geometry.width),
               center: WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius), scale: scale,
               shown: WheelMotion.clamp((passed / geometry.width - 0.45) / 0.55)
@@ -282,6 +300,44 @@ struct GlassRing: View, @preconcurrency Animatable {
   }
 }
 
+/// The slices as one piece of glass while files convert: the gaps close and the labels fade.
+struct JoinedRing: View {
+  var slices: [Slice]
+  var joining: Double
+  var scale: Double
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  var body: some View {
+    let geometry = WheelGeometry(count: slices.count), labels = LabelFit.page(slices)
+    let shape = Joined(geometry: geometry, progress: WheelMotion.sweep(joining), scale: scale)
+    ZStack {
+      if joining < 0.6 {
+        ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
+          let center = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
+          SliceLabel(slice: slice, label: labels.layouts[index], isHot: false, shown: 1)
+            .offset(x: center.x, y: center.y)
+        }
+        .opacity(1 - joining / 0.6)
+        .scaleEffect(scale)
+      }
+    }
+    .frame(width: WheelView.ring, height: WheelView.ring)
+    .overlay { if let edge = Tone(scheme, contrast).edge { shape.stroke(edge) } }
+    .glassEffect(.regular, in: shape)
+  }
+
+  struct Joined: Shape {
+    var geometry: WheelGeometry
+    var progress: Double
+    var scale: Double
+
+    func path(in rect: CGRect) -> Path {
+      geometry.joined(progress).applying(CGAffineTransform(translationX: rect.midX, y: rect.midY).scaledBy(x: scale, y: scale))
+    }
+  }
+}
+
 /// One button. Equatable, so slices that have finished moving are skipped.
 struct GlassSlice: View, @preconcurrency Equatable {
   var slice: Slice
@@ -289,7 +345,6 @@ struct GlassSlice: View, @preconcurrency Equatable {
   var isHot: Bool
   var isPressed: Bool
   var isDropTarget: Bool
-  var isBlank: Bool
   var start: Double
   var sweep: Double
   /// Where the label is centred.
@@ -300,14 +355,12 @@ struct GlassSlice: View, @preconcurrency Equatable {
   @Environment(\.colorSchemeContrast) private var contrast
 
   static func == (a: Self, b: Self) -> Bool {
-    a.slice == b.slice && a.label == b.label && a.isHot == b.isHot && a.isPressed == b.isPressed && a.isDropTarget == b.isDropTarget && a.isBlank == b.isBlank && a.start == b.start
+    a.slice == b.slice && a.label == b.label && a.isHot == b.isHot && a.isPressed == b.isPressed && a.isDropTarget == b.isDropTarget && a.start == b.start
       && a.sweep == b.sweep && a.center == b.center && a.scale == b.scale && a.shown == b.shown
   }
 
   var body: some View {
     SliceLabel(slice: slice, label: label, isHot: isHot, shown: shown)
-      .opacity(isBlank ? 0 : 1)
-      .animation(.easeOut(duration: 0.18), value: isBlank)
       .scaleEffect(scale)
       .offset(x: center.x * scale, y: center.y * scale)
       .frame(width: WheelView.ring, height: WheelView.ring)
@@ -319,7 +372,7 @@ struct GlassSlice: View, @preconcurrency Equatable {
 
   private var tint: Color? {
     if isHot { return isPressed ? tone.pressed : tone.strong }
-    return isDropTarget || (slice.isOn && !isBlank) ? tone.quiet : nil
+    return isDropTarget || slice.isOn ? tone.quiet : nil
   }
 }
 

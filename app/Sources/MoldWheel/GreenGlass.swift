@@ -3,35 +3,33 @@ import Foundation
 import simd
 import Synchronization
 
-/// Paints the green glass, lit from the upper left like the grey slices: rounded edges that
+/// Paints the green glass as one whole ring, lit from the upper left like the grey glass: rounded edges that
 /// catch or lose the light, a bright rim, and light gathering on the far side as it does in
 /// real glass. It is see-through, so the wallpaper still shows. Each version is painted once;
 /// after that it is only moved.
 enum GreenGlass {
   struct Art: @unchecked Sendable {
-    /// Every slice of the wheel.
-    let slices: CGImage
+    /// The whole donut.
+    let ring: CGImage
     /// Light on the front edge, drawn as if that edge were at 12 o'clock.
     let edge: CGImage
     /// Light falling ahead of that edge.
     let glow: CGImage
   }
 
-  private struct Key: Hashable { let count: Int, isDark: Bool }
-  private static let painted = Mutex<[Key: Art]>([:])
+  private static let painted = Mutex<[Bool: Art]>([:])
 
-  static func art(count: Int, isDark: Bool) -> Art {
+  static func art(isDark: Bool) -> Art {
     painted.withLock { known in
-      let key = Key(count: count, isDark: isDark)
-      if let art = known[key] { return art }
-      let art = paint(count: count, isDark: isDark)
-      known[key] = art
+      if let art = known[isDark] { return art }
+      let art = paint(isDark: isDark)
+      known[isDark] = art
       return art
     }
   }
 
-  static func prepare(count: Int, isDark: Bool) {
-    Task.detached(priority: .userInitiated) { _ = art(count: count, isDark: isDark) }
+  static func prepare(isDark: Bool) {
+    Task.detached(priority: .userInitiated) { _ = art(isDark: isDark) }
   }
 
   private static let side = 420
@@ -39,33 +37,22 @@ enum GreenGlass {
   private static let inner = Float(WheelGeometry.innerRadius)
   private static let outer = Float(WheelGeometry.outerRadius)
 
-  private static func paint(count: Int, isDark: Bool) -> Art {
+  private static func paint(isDark: Bool) -> Art {
     let body: SIMD3<Float> = isDark ? [0.05, 0.86, 0.38] : [0.00, 0.74, 0.30]
     let lit: SIMD3<Float> = isDark ? [0.56, 1.00, 0.68] : [0.52, 0.97, 0.62]
     let shade: SIMD3<Float> = isDark ? [0.00, 0.50, 0.25] : [0.00, 0.52, 0.24]
     let sun = simd_normalize(SIMD3<Float>(-0.40, 0.80, 0.80))
     let half = simd_normalize(sun + [0, 0, 1])
     let across = simd_normalize(SIMD2(sun.x, sun.y))
-    let width = 2 * Float.pi / Float(count)
     /// How far the rounded edges reach in.
     let bevel: Float = 10
 
-    let slices = image { x, y in
+    let ring = image { x, y in
       let r = simd_length(SIMD2(x, y))
       let out = SIMD2(x, y) / r
-      // The nearer straight side of this slice, and which way it faces.
-      let angle = atan2(x, y) + width / 2
-      let within = angle - (angle / width).rounded(.down) * width - width / 2
-      let sideways = SIMD2(out.y, -out.x) * (within < 0 ? -1 : 1)
-      // A single slice is a whole ring, without sides.
-      let toSide = count == 1 ? 1000 : r * sin(min(width / 2 - abs(within), .pi / 2)) - Float(WheelGeometry.gap) / 2
       let toRim = outer - r, toHole = r - inner
-      // Blend the edges, so the light turns the corners softly.
-      let soft: Float = 2.5
-      let rim = exp(-toRim / soft), hole = exp(-toHole / soft), flank = exp(-toSide / soft)
-      let total = rim + hole + flank
-      let depth = max(-soft * log(total), 0)
-      let facingOut = (out * rim - out * hole + sideways * flank) / max(total, 1e-9)
+      let depth = max(min(toRim, toHole), 0)
+      let facingOut = toRim < toHole ? out : -out
       let steep = pow(max(1 - depth / bevel, 0), 1.7) * 1.15
       let normal = simd_normalize(SIMD3(facingOut.x * sin(steep), facingOut.y * sin(steep), cos(steep)))
       let facing = simd_dot(facingOut, across)
@@ -79,7 +66,7 @@ enum GreenGlass {
       color = mix(color, lit, exp(-pow((depth - 7) / 6, 2)) * max(-facing, 0) * 0.30)
       color += SIMD3(repeating: pow(max(simd_dot(normal, half), 0), 60) * min(steep * 3, 1) * 0.12)
       // A thin bright rim, strongest towards the light.
-      let line = exp(-pow((min(toRim, toHole, toSide) - 0.6) / 0.6, 2))
+      let line = exp(-pow((min(toRim, toHole) - 0.6) / 0.6, 2))
       color = mix(color, [1, 1, 1], line * (0.22 + 0.48 * max(facing, 0) + 0.16 * max(-facing, 0)))
       // Clear in the middle and denser at the edges, like thick glass.
       let clear = min(depth / 30, 1)
@@ -95,7 +82,7 @@ enum GreenGlass {
       guard y > 0, x > -4 else { return .zero }
       return SIMD4(isDark ? lit : body, (isDark ? 0.45 : 0.40) * exp(-max(x, 0) / 10))
     }
-    return Art(slices: slices, edge: edge, glow: glow)
+    return Art(ring: ring, edge: edge, glow: glow)
   }
 
   private static func mix(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ t: Float) -> SIMD3<Float> { a + (b - a) * t }

@@ -106,6 +106,37 @@ public struct WheelGeometry: Sendable, Equatable {
     return path
   }
 
+  /// The slices growing together into the whole donut. At 0 they are separate. The gaps close from
+  /// the hole out to the rim, and at 1 they are gone.
+  func joined(_ progress: Double) -> Path {
+    if progress <= 0 { return pieces }
+    if progress >= 1 || count == 1 { return Self.ring }
+    let outer = Self.outerRadius, inner = Self.innerRadius
+    /// How long the gaps still are, from the rim in.
+    let length = (outer - inner) * (1 - progress)
+    // The last bit of a gap is a dimple in the rim that flattens out.
+    let size = min(length / 9.5, 1)
+    let half = Self.gap / 2 * size, c = Self.outerCorner * size
+    let corner = Double(asin((half + c) / (outer - c)))
+    func at(_ angle: Double, _ radius: CGFloat) -> CGPoint { CGPoint(x: cos(angle) * radius, y: sin(angle) * radius) }
+    var path = Path()
+    func arc(_ center: CGPoint, _ radius: CGFloat, _ from: Double, _ to: Double, back: Bool = false) {
+      path.addArc(center: center, radius: radius, startAngle: .radians(from), endAngle: .radians(to), clockwise: back)
+    }
+    for index in 0..<count {
+      let a = start + Double(index) * width - .pi / 2, b = a + width
+      arc(.zero, outer, a + corner, b - corner)
+      arc(at(b - corner, outer - c), c, b - corner, b + .pi / 2)
+      arc(at(b, outer - length + half), half, b - .pi / 2, b - 1.5 * .pi, back: true)
+      arc(at(b + corner, outer - c), c, b - .pi / 2, b + corner)
+    }
+    path.closeSubpath()
+    path.move(to: CGPoint(x: inner, y: 0))
+    path.addArc(center: .zero, radius: inner, startAngle: .radians(Self.turn), endAngle: .zero, clockwise: true)
+    path.closeSubpath()
+    return path
+  }
+
   public static func isHole(_ offset: CGPoint) -> Bool {
     hypot(offset.x, offset.y) < innerRadius
   }

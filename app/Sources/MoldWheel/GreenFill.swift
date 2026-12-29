@@ -52,17 +52,18 @@ struct FillMotion {
   }
 }
 
-/// Green glass that fills the slices one after another, clockwise from the top, while files
-/// convert. Its lighting is painted once (see `GreenGlass`). Each display frame only moves its
+/// Green glass that goes round the whole donut, clockwise from the top, while files convert. Its lighting is painted once (see `GreenGlass`). Each display frame only moves its
 /// front edge and the light on it, so neither the glass under it nor SwiftUI redraws.
 struct GreenFill: NSViewRepresentable {
-  /// How many slices the wheel has.
+  /// How many slices the wheel had. They grow together as the green sets off.
   var count: Int
+  /// False if the slices are whole at once, without moving.
+  var isJoining: Bool
   var progress: Double?
   var finishing: Bool
   var isPaused: Bool
 
-  func makeNSView(context: Context) -> GreenFillView { GreenFillView(count: count) }
+  func makeNSView(context: Context) -> GreenFillView { GreenFillView(count: count, isJoining: isJoining) }
 
   func updateNSView(_ view: GreenFillView, context: Context) {
     view.progress = progress
@@ -81,31 +82,34 @@ final class GreenFillView: NSView {
   var isDark: Bool? { didSet { if isDark != oldValue { paint() } } }
 
   private let geometry: WheelGeometry
-  /// The left side of the top slice, or 12 o'clock if the wheel is one ring.
-  private let start: Double
+  /// Seconds since the slices started to grow together, or nil once they are one.
+  private var joining: Double?
+  private var last: Double?
   private var motion = FillMotion()
   private var link: CADisplayLink?
   /// Light spilling onto the grey glass ahead of the green.
   private let glow = CALayer()
-  /// All slices in lit green, cut to the part that is done.
+  /// The donut in lit green, cut to the part that is done.
   private let green = CALayer()
   private let outline = CAShapeLayer()
-  /// Light catching the front edge.
-  private let front = CALayer()
+  /// Light catching the front edge, and the edge at 12 o'clock it set off from.
+  private let front = CALayer(), back = CALayer()
+  /// Keeps the green and its glow inside the donut, and out of the gaps until they have closed.
+  private let gaps = CAShapeLayer()
 
-  init(count: Int) {
+  init(count: Int, isJoining: Bool) {
     geometry = WheelGeometry(count: count)
-    start = geometry.count == 1 ? 0 : geometry.start
+    joining = isJoining ? 0 : nil
     let side = WheelView.ring
     super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
     wantsLayer = true
-    // Nothing shows in the gaps between slices.
-    let slices = CAShapeLayer()
-    slices.path = Self.onLayer(geometry.pieces)
-    layer?.mask = slices
     green.mask = outline
+    green.addSublayer(back)
     green.addSublayer(front)
-    for item in [glow, green, outline, front, slices] { item.frame = bounds }
+    for item in [glow, green, outline, front, back, gaps] { item.frame = bounds }
+    back.transform = CATransform3DMakeScale(-1, 1, 1)
+    gaps.path = Self.onLayer(isJoining ? geometry.pieces : WheelGeometry.ring)
+    layer?.mask = gaps
     layer?.addSublayer(glow)
     layer?.addSublayer(green)
     draw()
@@ -119,7 +123,7 @@ final class GreenFillView: NSView {
     stop()
     guard let window else { return }
     outline.contentsScale = window.backingScaleFactor
-    layer?.mask?.contentsScale = window.backingScaleFactor
+    gaps.contentsScale = window.backingScaleFactor
     let link = displayLink(target: self, selector: #selector(tick))
     // Every frame the display can show; the default can settle at an uneven 120 a second.
     let most = Float(window.screen?.maximumFramesPerSecond ?? 120)
@@ -134,8 +138,19 @@ final class GreenFillView: NSView {
     link = nil
   }
 
-  @objc private func tick(_ link: CADisplayLink) {
-    motion.advance(to: progress, finishing: finishing, time: link.targetTimestamp)
+  @objc private func tick(_ link: CADisplayLink) { advance(to: link.targetTimestamp) }
+
+  func advance(to time: Double) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if let joining {
+      let now = joining + max(time - (last ?? time), 0)
+      self.joining = now < WheelMotion.turnDuration ? now : nil
+      gaps.path = Self.onLayer(geometry.joined(WheelMotion.sweep(now / WheelMotion.turnDuration)))
+    }
+    last = time
+    motion.advance(to: progress, finishing: finishing, time: time)
     draw()
     if motion.level >= 1 { stop() }
   }
@@ -147,10 +162,12 @@ final class GreenFillView: NSView {
     let begun = WheelMotion.clamp(motion.level / 0.02)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    outline.path = Self.onLayer(WheelGeometry.piece(from: start, sweep: sweep, gap: 0, rounding: left))
-    let turned = CATransform3DMakeRotation(-(start + sweep), 0, 0, 1)
+    green.opacity = Float(WheelMotion.clamp(motion.level / 0.006))
+    outline.path = Self.onLayer(WheelGeometry.piece(from: 0, sweep: sweep, gap: 0, rounding: left))
+    let turned = CATransform3DMakeRotation(-sweep, 0, 0, 1)
     front.transform = turned
     front.opacity = Float(left)
+    back.opacity = Float(left * begun)
     glow.transform = turned
     glow.opacity = Float(left * begun)
     CATransaction.commit()
@@ -158,11 +175,12 @@ final class GreenFillView: NSView {
 
   private func paint() {
     guard let isDark else { return }
-    let art = GreenGlass.art(count: geometry.count, isDark: isDark)
+    let art = GreenGlass.art(isDark: isDark)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    green.contents = art.slices
+    green.contents = art.ring
     front.contents = art.edge
+    back.contents = art.edge
     glow.contents = art.glow
     CATransaction.commit()
   }
