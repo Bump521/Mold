@@ -60,6 +60,8 @@ public enum Size { case bytes(Int), width(Int), height(Int), percent(Double) }
 extension Mold {
   /// nil when the file can't be brought to a size. Call it off the main thread.
   public static func measure(_ file: URL) -> Measure?
+  /// The same for many files, several at a time.
+  public static func measure(_ files: [URL]) -> [Measure?]
   /// Saves a copy in the file's own format. Same events and guarantees as `convert`.
   public static func resize(_ files: [URL], to size: Size, into folder: URL, options: Options = Options()) -> AsyncStream<Event>
 }

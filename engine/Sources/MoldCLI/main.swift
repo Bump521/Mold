@@ -84,8 +84,8 @@ case "convert":
   guard let target, let out else { quit("convert needs --to and --out.") }
   follow(Mold.convert(files, to: target, into: out, options: options))
 case "measure":
-  emit(["files": files.map { file -> [String: Any] in
-    guard let m = Mold.measure(file) else { return ["source": file.path, "resizable": false] }
+  emit(["files": zip(files, Mold.measure(files)).map { file, measure -> [String: Any] in
+    guard let m = measure else { return ["source": file.path, "resizable": false] }
     var o: [String: Any] = ["source": file.path, "resizable": m.canLimitBytes || m.canScale, "bytes": m.bytes, "canLimitBytes": m.canLimitBytes, "canScale": m.canScale, "smallestBytes": m.smallestBytes, "longestSide": m.longestSide]
     if let w = m.width, let h = m.height { o["width"] = w; o["height"] = h }
     return o

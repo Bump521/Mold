@@ -83,6 +83,30 @@ final class FakeHost: WheelHost {
     #expect(host.revealed == [output] && host.dismissed == 1)
   }
 
+  /// The unit, then a number typed on the keyboard, with the real engine.
+  @Test func clickingThroughTheWheelResizesAFile() async throws {
+    let source = try picture("Harbor.png")
+    let before = try Data(contentsOf: source)
+    model.load([source])
+    await settle { !model.slices.isEmpty && model.page != .home }
+    try click("Resize")
+    try click("px wide")
+    try click("Other…")
+    try click("2")
+    try click("0")
+    #expect(model.caption == "Shrink to 20 pixels wide")
+    let enter = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+      characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+    panel.contentView!.keyDown(with: enter)
+    await settle { model.page == .done }
+    let output = try #require(model.outputs.first, "failed: \(model.failures)")
+    #expect(output.lastPathComponent == "Harbor 20px wide.png")
+    let image = try #require(NSBitmapImageRep(data: Data(contentsOf: output)))
+    #expect(image.pixelsWide == 20 && image.pixelsHigh == 15)
+    #expect(try Data(contentsOf: source) == before)
+  }
+
   @Test func holeStepsBackThenCloses() throws {
     try click("Quality")
     #expect(model.page == .quality)

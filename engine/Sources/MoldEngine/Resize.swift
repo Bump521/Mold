@@ -49,6 +49,16 @@ extension Mold {
     }
   }
 
+  /// The same for many files, several at a time, because each video takes a moment to look at.
+  public static func measure(_ files: [URL]) -> [Measure?] {
+    var found = [Measure?](repeating: nil, count: files.count)
+    found.withUnsafeMutableBufferPointer { found in
+      nonisolated(unsafe) let found = found
+      DispatchQueue.concurrentPerform(iterations: files.count) { found[$0] = measure(files[$0]) }
+    }
+    return found
+  }
+
   /// Saves a copy of each file in its own format, brought to `size`. Same events and guarantees as `convert`.
   public static func resize(_ files: [URL], to size: Size, into folder: URL, options: Options = Options()) -> AsyncStream<Event> {
     let (stream, continuation) = AsyncStream<Event>.makeStream()

@@ -8,9 +8,10 @@ public struct EngineConverter: Converter {
 
   // For now each pick is run by itself, and only the first one.
   public func inspect(_ files: [URL]) -> [FileInfo] {
-    files.map { file in
+    let measures = Mold.measure(files)
+    return zip(files, measures).map { file, measure in
       let formats = Mold.targets(for: [file]).map { Format(id: $0.id, title: $0.title, group: $0.group.rawValue) }
-      return FileInfo(kind: formats.first?.group ?? "", formats: formats, measure: measure(file))
+      return FileInfo(kind: formats.first?.group ?? "", formats: formats, measure: measure.map(Self.measure))
     }
   }
 
@@ -41,12 +42,10 @@ public struct EngineConverter: Converter {
     }
   }
 
-  private func measure(_ file: URL) -> FileMeasure? {
-    Mold.measure(file).map {
-      FileMeasure(
-        bytes: $0.bytes, width: $0.width, height: $0.height, canLimitBytes: $0.canLimitBytes, canScale: $0.canScale,
-        smallestBytes: $0.smallestBytes, longestSide: $0.longestSide)
-    }
+  private static func measure(_ measure: Measure) -> FileMeasure {
+    FileMeasure(
+      bytes: measure.bytes, width: measure.width, height: measure.height, canLimitBytes: measure.canLimitBytes, canScale: measure.canScale,
+      smallestBytes: measure.smallestBytes, longestSide: measure.longestSide)
   }
 
   private static func size(_ size: FileSize) -> Size {
