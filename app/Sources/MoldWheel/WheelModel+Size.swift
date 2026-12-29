@@ -170,7 +170,6 @@ extension WheelModel {
       guard !event.isARepeat else { return true }
       if isPad {
         type(key)
-        // Or Return would press the key the pointer happens to rest on.
         highlighted = nil
       } else {
         var next = sizing
@@ -186,8 +185,8 @@ extension WheelModel {
     case 51, 117:
       sizing.delete()
       highlighted = nil
+    // Return is always the go button here, or it would type the digit just clicked again. Space presses the highlighted key.
     case 36, 76:
-      guard highlighted == nil else { return false }
       if !event.isARepeat { _ = press(.size(.go)) }
     default: return false
     }

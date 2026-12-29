@@ -313,7 +313,6 @@ extension Bench {
     #expect(bench.model.page == .size(.pad(.megabytes)) && bench.model.caption?.hasSuffix("Already under 90 MB") == true)
     bench.key(51)
     bench.key(51)
-    // Typing takes the highlight away, so Return goes instead of pressing what the pointer rests on.
     bench.model.highlighted = 5
     bench.type("3")
     #expect(bench.model.highlighted == nil)
@@ -324,7 +323,7 @@ extension Bench {
   }
 
   @Test func otherPagesKeepTheirDigits() async {
-    let (bench, _) = await opened([big])
+    let (bench, engine) = await opened([big])
     bench.type("1")
     #expect(bench.model.page == .size(.numbers(.megabytes)), "on the unit page a digit picks a slice")
     // Return presses the highlighted slice of the number page, and the arrows move on both.
@@ -333,8 +332,12 @@ extension Bench {
     bench.tap("Other…")
     bench.key(124)
     #expect(bench.model.highlighted == 3)
-    bench.key(36, "\r")
+    bench.key(49, " ")
     #expect(bench.model.sizing.typed == "3")
+    // The pointer still rests on the digit that was clicked. Return goes and doesn't type it again.
+    #expect(bench.model.highlighted == 3)
+    bench.key(36, "\r")
+    #expect(bench.model.page == .converting && engine.picks.map(\.size) == [.bytes(3_000_000)])
   }
 
   @Test func arrowsReachAllTwelve() {
