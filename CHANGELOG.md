@@ -8,8 +8,9 @@
 - The progress and the count of saved files are right when many files become one archive
 - A click just beside the text under the wheel no longer closes the wheel when Apply to All is there
 - Resize brings files under a size in KB, MB or GB, or to a width, height or percentage. Pick the unit, then the number, or type any number on the wheel. It works for photos, PDFs (file size only), and video and compressed audio when FFmpeg is installed
-- One PDF now also takes PDFs, alone or mixed with images and documents, and opens a page where you drag the files into order first
-- In one PDF, images get paper-sized pages in their own shape, and each file gets a bookmark
+- Resize packs a PDF tighter before it touches the pictures. Text stays text, and links and bookmarks stay
+- One PDF is now called Merge PDF. It also takes PDFs, alone or mixed with images and documents, and opens a page where you drag the files into order first
+- In a merged PDF, images get paper-sized pages in their own shape, and each file gets a bookmark
 - Clicking the ring in the menu bar opens a menu with Open Wheel, Choose Files…, Settings…, About Mold and Quit Mold
 - Settings show what they are set to, and say in the wheel when a shortcut is taken or a permission is missing. The menu bar opens them in the wheel too
 - The shortcuts are now Control-Option-click, Control-Command-M, Option-Shift-Space and Option-Space. Control-Option-M is gone, because VoiceOver uses those keys

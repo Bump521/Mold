@@ -21,7 +21,7 @@ struct WheelOrder: Equatable, Sendable {
     var followsPointer: Bool
   }
 
-  /// The most slots there are beside Combine. With more files the ring is a window on the list.
+  /// The most slots there are beside Merge. With more files the ring is a window on the list.
   static let room = 24
 
   private(set) var items: [Item] = []
@@ -163,7 +163,7 @@ final class OrderPage {
 }
 
 extension WheelGeometry {
-  /// Combine keeps at least this much room, however many files there are.
+  /// Merge keeps at least this much room, however many files there are.
   static let leadWidth = turn / 6
 
   init(for slices: [Slice]) {
@@ -180,7 +180,7 @@ extension WheelModel {
   var geometry: WheelGeometry { WheelGeometry(for: slices) }
 
   var orderSlices: [Slice] {
-    [Slice("Combine", nil, .join)] + orderPage.order.slots.map {
+    [Slice("Merge", nil, .join)] + orderPage.order.slots.map {
       switch $0 {
       case .place(let place): Slice("\(place + 1)", nil, .place(place))
       case .more(1): Slice("Later Files", "chevron.right", .turn(1))
@@ -259,7 +259,7 @@ extension WheelModel {
     let geometry = geometry, last = geometry.count - 1
     var angle = atan2(Double(offset.x), Double(-offset.y))
     if angle < 0 { angle += WheelGeometry.turn }
-    // Combine can't be passed: beside it the file waits at the end it had come to.
+    // Merge can't be passed: beside it the file waits at the end it had come to.
     let edge = geometry.lead.map { $0 / 2 } ?? geometry.width / 2
     if angle < edge || angle > WheelGeometry.turn - edge {
       let now = orderPage.angle ?? orderPage.order.place.flatMap { orderPage.order.slot(of: $0) }.map { geometry.mid($0 + 1) }

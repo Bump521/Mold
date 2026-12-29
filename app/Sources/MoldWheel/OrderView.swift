@@ -56,12 +56,12 @@ struct OrderLayout: Equatable {
     diameter = 2 * (outer - radius)
   }
 
-  /// The label of each slice: Combine, and the numbers of the files.
+  /// The label of each slice: Merge, and the numbers of the files.
   static func labels(_ slices: [Slice]) -> LabelFit {
     let layout = of(slices), geometry = WheelGeometry(for: slices)
     // It has the shape of the first of six slices, or of fewer.
-    let combine = LabelFit.sizes.first { LabelFit.fits(slices[0].title, size: $0, index: 0, count: min(slices.count, 6)) } ?? 10
-    var layouts = [LabelLayout(slices[0].title, size: combine, symbol: nil)]
+    let merge = LabelFit.sizes.first { LabelFit.fits(slices[0].title, size: $0, index: 0, count: min(slices.count, 6)) } ?? 10
+    var layouts = [LabelLayout(slices[0].title, size: merge, symbol: nil)]
     var centers = [WheelGeometry.point(angle: 0, radius: (WheelGeometry.outerRadius + WheelGeometry.innerRadius) / 2)]
     for (index, slice) in slices.enumerated().dropFirst() {
       if let symbol = slice.symbol {

@@ -73,7 +73,8 @@ final class Picture {
     } else {
       let (w, h) = try size.fitted(width, height, longest: longest, s)
       if (w, h) == (width, height) { return nil }
-      data = try encode(w, h, quality: job.options.quality, job)
+      let made = try encode(w, h, quality: job.options.quality, job), now = s.bytes ?? .max
+      data = w * h < width * height && made.count > now ? try lighter(w, h, than: now, job) ?? made : made
     }
     let out = job.temp(s.format)
     try data.write(to: out)
@@ -113,6 +114,19 @@ final class Picture {
     let last = try job.largest(0.2...middle, within: limit, start: 0.4, slope: 3, tries: 4) { try save(tiny, $0) }
     guard let best = last.best else { throw Failure.tooSmall(s, limit, smallest: last.sizes.values.min()!) }
     return best.made
+  }
+
+  /// A photo saved at a low quality would grow at a higher one, even with fewer pixels.
+  private func lighter(_ w: Int, _ h: Int, than now: Int, _ job: Job) throws -> Data? {
+    guard isLossy, indexes.count == 1 else { return nil }
+    let image = try render(0, w, h)
+    var least: Data?
+    let r = try job.largest(0.05...max(0.05, job.options.quality), within: now, start: 0.4, slope: 5, tries: 6) { quality in
+      let data = try encode([image], [properties[0]], quality: quality, job)
+      if data.count < least?.count ?? .max { least = data }
+      return (data, data.count)
+    }
+    return r.best?.made ?? least
   }
 
   /// Only fewer pixels make these files smaller.

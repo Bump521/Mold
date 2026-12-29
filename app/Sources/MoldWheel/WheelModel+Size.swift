@@ -84,7 +84,7 @@ extension WheelModel {
     let each = sizing.files.count > 1 ? " each" : ""
     return SizePrompt(
       words: "\(verb)\(each) to\(unit?.bytes == nil ? "" : " under")", number: typed, unit: unit?.title, isUnitOpen: isUnitOpen,
-      isTyping: isTyping, hint: unit.flatMap { unit in number.flatMap { sizing.hint($0, unit) } })
+      isTyping: isTyping, hint: unit.flatMap { unit in number.map { sizing.hint($0, unit) } ?? (isTyping ? sizing.least(unit) : nil) })
   }
 
   /// Every sentence this page can show by pointing. The widest one sets the width, so the text stays put.
@@ -112,6 +112,7 @@ extension WheelModel {
   func take(_ step: SizeStep, from index: Int) {
     switch step {
     case .open:
+      if let stuck = Sizing.stuck(plan.currentMeasures) { return tell(stuck) }
       sizing = Sizing(filesToSize, plan.currentMeasures)
       enter(.size(.units), from: index)
     // With nothing to offer, straight on to typing one.

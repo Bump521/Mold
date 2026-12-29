@@ -380,7 +380,7 @@ private struct Look: Equatable {
     #expect(m.caption == "2 files left")
     try press("FLAC")
     #expect(m.caption == "2 image files" && m.appliesToAll == true)
-    #expect(titles == ["JPG", "HEIC", "PDF", "One PDF", "ZIP", "TAR", "Skip"])
+    #expect(titles == ["JPG", "HEIC", "PDF", "Merge PDF", "ZIP", "TAR", "Skip"])
     try press("JPG")
     #expect(titles == ["Convert", "a.mp3", "2 audio files", "2 image files"])
     try press("Convert")
@@ -595,8 +595,8 @@ private struct Look: Equatable {
   @Test func onePDFInAPlan() async throws {
     converter.isHeld = true
     await open(mixed)
-    try press("By Kind", "WAV", "One PDF", "Combine")
-    #expect(details == [nil, "WAV", "One PDF"])
+    try press("By Kind", "WAV", "Merge PDF", "Merge")
+    #expect(details == [nil, "WAV", "Merge PDF"])
     try press("Convert")
     #expect(m.caption == "5 files to 2 formats" && converter.picks.map(\.combine) == [false, true])
     converter.send?.yield(.progress(source: mixed[1], fraction: 0.8))
@@ -614,7 +614,7 @@ private struct Look: Equatable {
 
   @Test func onePDFAloneIsNamed() async throws {
     await open(files("a.png", "b.png"))
-    try press("One PDF", "Combine")
+    try press("Merge PDF", "Merge")
     #expect(m.caption == "2 files to one PDF")
   }
 
@@ -623,17 +623,17 @@ private struct Look: Equatable {
   @Test func everythingStandsOnOnePage() async throws {
     converter.measures = ["png": big, "pdf": FileMeasure(bytes: 4_000_000)]
     await open(files("a.png", "b.pdf", "c.png", "d.pdf", "e.png"))
-    #expect(titles == ["By Kind", "ZIP", "TAR", "One PDF", "Resize"])
+    #expect(titles == ["By Kind", "ZIP", "TAR", "Merge PDF", "Resize"])
     m.toggleAppliesToAll()
     #expect(titles == ["JPG", "HEIC", "PDF", "ZIP", "TAR", "Resize", "Skip"])
     try press("JPG")
     m.toggleAppliesToAll()
-    #expect(m.caption == "4 files left" && titles == ["By Kind", "ZIP", "TAR", "One PDF", "Resize", "Skip"])
+    #expect(m.caption == "4 files left" && titles == ["By Kind", "ZIP", "TAR", "Merge PDF", "Resize", "Skip"])
     // By kind there is more room for the kind itself.
     try press("By Kind")
-    #expect(m.caption == "2 document files" && titles == ["TXT", "ZIP", "TAR", "One PDF", "Resize", "Skip"])
+    #expect(m.caption == "2 document files" && titles == ["TXT", "ZIP", "TAR", "Merge PDF", "Resize", "Skip"])
     try press("Skip")
-    #expect(m.caption == "2 image files" && titles == ["JPG", "HEIC", "PDF", "One PDF", "ZIP", "TAR", "Resize", "Skip"])
+    #expect(m.caption == "2 image files" && titles == ["JPG", "HEIC", "PDF", "Merge PDF", "ZIP", "TAR", "Resize", "Skip"])
   }
 
   /// The kinds asked for least make room for the files' own formats.
@@ -648,7 +648,7 @@ private struct Look: Equatable {
     let engine = SizingConverter(Dictionary(uniqueKeysWithValues: five.map { ($0, big) }), list: list), other = model(engine)
     other.load(five)
     await settle { other.page == .formats(group: nil, offset: 0) }
-    #expect(other.slices.map(\.title) == ["I0", "I1", "I2", "I3", "One PDF", "Document", "Resize", "More"])
+    #expect(other.slices.map(\.title) == ["I0", "I1", "I2", "I3", "Merge PDF", "Document", "Resize", "More"])
     other.toggleAppliesToAll()
     #expect(other.slices.map(\.title) == ["I0", "I1", "I2", "I3", "Document", "Resize", "Skip", "More"])
     other.press(7)
@@ -678,16 +678,16 @@ private struct Look: Equatable {
   @Test func onePDFKeepsItsOrderInTheReview() async throws {
     converter.isHeld = true
     await open(files("a.png", "b.png", "x.pdf", "y.pdf", "s.mp3"))
-    try press("By Kind", "One PDF")
+    try press("By Kind", "Merge PDF")
     #expect(m.orderPage.order.items.map(\.name) == ["a.png", "b.png"] && m.pageTitle == "Order of 2 image files")
     m.moveFile(1, to: 0)
-    try press("Combine", "One PDF")
+    try press("Merge", "Merge PDF")
     m.moveFile(1, to: 0)
-    try press("Combine", "WAV")
-    #expect(details == [nil, "One PDF", "One PDF", "WAV"])
-    try press("2 image files", "One PDF")
+    try press("Merge", "WAV")
+    #expect(details == [nil, "Merge PDF", "Merge PDF", "WAV"])
+    try press("2 image files", "Merge PDF")
     #expect(m.orderPage.order.items.map(\.name) == ["b.png", "a.png"])
-    try press("Combine", "Convert")
+    try press("Merge", "Convert")
     #expect(converter.picks.map { $0.files.map(\.lastPathComponent) } == [["b.png", "a.png"], ["y.pdf", "x.pdf"], ["s.mp3"]])
     #expect(converter.picks.map(\.combine) == [true, true, false])
     converter.send?.yield(.failed(source: files("x.pdf")[0], message: "This file is protected"))

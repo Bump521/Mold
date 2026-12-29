@@ -94,6 +94,18 @@ struct Sizing: Equatable {
     })
   }
 
+  /// What to say when no size works because a file can't get any smaller, or nil if some size works.
+  static func stuck(_ files: [FileMeasure]) -> String? {
+    guard units(for: files).isEmpty, files.allSatisfy(\.canLimitBytes), smallest(files) > 0 else { return nil }
+    return files.count == 1 ? "Already as small as it can be" : "The largest one can't get any smaller"
+  }
+
+  /// The least that can be typed, where only a limit in bytes has one.
+  func least(_ unit: SizeUnit) -> String? {
+    let least = Self.smallest(measures)
+    return unit.bytes == nil || least == 0 ? nil : Self.floor(measures)
+  }
+
   func numbers(_ unit: SizeUnit) -> [Double] { presets[unit] ?? [] }
 
   // MARK: What works
@@ -132,12 +144,16 @@ struct Sizing: Equatable {
     return side == 0 ? .infinity : Double(file.longestSide) / Double(side)
   }
 
+  private static func floor(_ files: [FileMeasure]) -> String {
+    "\(files.count == 1 ? "Can't" : "One of them can't") go under \(amount(Double(smallest(files)), .up))"
+  }
+
   /// Why the files can't be brought to this size, or nil if they can.
   private static func problem(_ size: FileSize, _ files: [FileMeasure]) -> String? {
     let isOne = files.count == 1
     if case .bytes(let limit) = size {
       let least = smallest(files)
-      if limit < least { return "\(isOne ? "Can't" : "One of them can't") go under \(amount(Double(least), .up))" }
+      if limit < least { return floor(files) }
       return limit >= largest(files) ? "\(isOne ? "Already" : "All are already") under \(amount(Double(limit)))" : nil
     }
     let limits = files.compactMap { file -> Double? in

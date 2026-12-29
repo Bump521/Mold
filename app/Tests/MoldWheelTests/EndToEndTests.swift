@@ -140,14 +140,14 @@ final class FakeHost: WheelHost {
     let before = try sources.map { try Data(contentsOf: $0) }
     model.load(sources)
     await settle { if case .formats = model.page { true } else { false } }
-    try click("One PDF")
+    try click("Merge PDF")
     #expect(model.page == .order && model.orderPage.order.files.map(\.lastPathComponent) == ["a.pdf", "b.png", "c.pdf"])
     drag(3, to: 1)
     #expect(model.orderPage.order.files.map(\.lastPathComponent) == ["c.pdf", "a.pdf", "b.png"])
-    try click("Combine")
+    try click("Merge")
     await settle { model.page == .done }
     let output = try #require(model.outputs.first, "failed: \(model.failures)"), pdf = try #require(PDFDocument(url: output))
-    #expect(output.lastPathComponent == "c combined.pdf" && model.outputs.count == 1)
+    #expect(output.lastPathComponent == "c merged.pdf" && model.outputs.count == 1)
     // The picture is 4 by 3 and fits the first page, which is 300 by 400, or 400 by 300 on its side.
     #expect((0..<pdf.pageCount).map { pdf.page(at: $0)!.bounds(for: .cropBox).width.rounded() } == [300, 200, 400])
     #expect(try sources.map { try Data(contentsOf: $0) } == before)
@@ -157,15 +157,15 @@ final class FakeHost: WheelHost {
     let sources = [try document("a.pdf", width: 200), try document("locked.pdf", width: 200, password: "harbor"), try picture("c.png")]
     model.load(sources)
     await settle { if case .formats = model.page { true } else { false } }
-    try click("One PDF")
+    try click("Merge PDF")
     drag(2, to: 1)
-    try click("Combine")
+    try click("Merge")
     await settle { model.page == .done }
     #expect(model.outputs.isEmpty && model.failures.map(\.file.lastPathComponent) == ["locked.pdf"])
     #expect(model.caption?.contains("locked.pdf") == true && model.caption?.contains("password") == true)
     try click("Convert Again")
     await settle { if case .formats = model.page { true } else { false } }
-    try click("One PDF")
+    try click("Merge PDF")
     #expect(model.orderPage.order.files.map(\.lastPathComponent) == ["c.png", "a.pdf", "locked.pdf"])
   }
 
@@ -178,14 +178,14 @@ final class FakeHost: WheelHost {
     await settle { if case .formats = model.page { true } else { false } }
     try click("By Kind")
     for step in ["Resize", "%", "50%"] { try click(step) }
-    try click("One PDF")
+    try click("Merge PDF")
     drag(2, to: 1)
-    try click("Combine")
+    try click("Merge")
     try click("JSON")
     #expect(model.page == .review(offset: 0) && model.caption == "4 files to 3 formats and sizes")
     try click("Convert")
     await settle { model.page == .done }
-    #expect(model.failures.isEmpty && Set(model.outputs.map(\.lastPathComponent)) == ["photo 50%.png", "b combined.pdf", "t.json"])
+    #expect(model.failures.isEmpty && Set(model.outputs.map(\.lastPathComponent)) == ["photo 50%.png", "b merged.pdf", "t.json"])
     let pdf = try #require(model.outputs.first { $0.pathExtension == "pdf" }.flatMap(PDFDocument.init(url:)))
     #expect((0..<pdf.pageCount).map { pdf.page(at: $0)!.bounds(for: .cropBox).width } == [300, 200])
   }

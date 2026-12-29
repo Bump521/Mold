@@ -3,7 +3,7 @@ import PDFKit
 /// Several files in one PDF, in the order given.
 enum Combine {
   static func pdf(_ inputs: [Source], job: Job) throws -> [Output] {
-    let out = job.temp("pdf"), output = Output(file: out, stem: inputs[0].stem + " combined", ext: "pdf")
+    let out = job.temp("pdf"), output = Output(file: out, stem: inputs[0].stem + " merged", ext: "pdf")
     // Pictures alone go straight into the file. PDFKit would keep all of them in memory until the end.
     if inputs.allSatisfy({ $0.group == .image }) {
       try Images.writePDF(inputs, to: out, box: Documents.paper, bookmarks: true, job: job)

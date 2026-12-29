@@ -213,7 +213,7 @@ let photo = URL(filePath: "/tmp/Harbor at dusk.heic")
     let m = model([Format(id: "png", title: "PNG", group: "image"), Format(id: "pdf", title: "PDF", group: "document")])
     m.load([photo, URL(filePath: "/tmp/b.heic")])
     await settle { !m.slices.isEmpty && m.page != .home }
-    #expect(m.slices.map(\.title) == ["PNG", "PDF", "One PDF"])
+    #expect(m.slices.map(\.title) == ["PNG", "PDF", "Merge PDF"])
   }
 
   @Test func unsupportedFileSaysSo() async {

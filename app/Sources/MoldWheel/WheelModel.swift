@@ -267,7 +267,7 @@ public final class WheelModel {
     convert.isMain = true
     let list = choices.indices.lazy.map { index in
       let choice = choices[index]
-      var slice = Slice(choice.name, nil, .choice(index), detail: choice.combine ? "One PDF" : choice.format?.title ?? "Skipped")
+      var slice = Slice(choice.name, nil, .choice(index), detail: choice.combine ? "Merge PDF" : choice.format?.title ?? "Skipped")
       slice.isName = choice.files.count == 1
       return slice
     }
@@ -282,7 +282,7 @@ public final class WheelModel {
     return (.review(offset: shown.lowerBound), choice - shown.lowerBound + (isFirst ? 1 : 0))
   }
 
-  private let onePDF = Slice("One PDF", nil, .combine)
+  private let onePDF = Slice("Merge PDF", nil, .combine)
   /// Also for PDFs, which can't become a PDF by themselves.
   private static let pdf = Format(id: "pdf", title: "PDF", group: "document")
 

@@ -12,7 +12,7 @@ import Testing
     let kinds = ["png", "docx", "json", "wav", "mp4", "zip", "ttf", "obj", "srt", "md", "csv", "pdf", "flac", "mov"]
     var titles = Set(kinds.flatMap { EngineConverter().inspect([URL(filePath: "/tmp/sample.\($0)")])[0].formats }.map(\.title))
     // The longest names, in case this Mac doesn't offer them.
-    titles.formUnion(["TrueType / OpenType", "Apple Lossless", "OpenDocument", "MessagePack", "Property list", "Comic (CBZ)", "MP4 (HEVC)", "One PDF"])
+    titles.formUnion(["TrueType / OpenType", "Apple Lossless", "OpenDocument", "MessagePack", "Property list", "Comic (CBZ)", "MP4 (HEVC)", "Merge PDF"])
     return titles
   }()
 

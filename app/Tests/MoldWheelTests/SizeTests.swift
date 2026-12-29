@@ -125,6 +125,29 @@ extension Bench {
     }
   }
 
+  /// A small PDF of words has little to lose, and the wheel says how little before anything is converted.
+  @Test func aFileThatCanHardlyShrinkSaysSo() async {
+    let (bench, engine) = await opened([FileMeasure(bytes: 81_800, smallestBytes: 74_206)], "KB")
+    let m = bench.model
+    #expect(m.page == .size(.pad(.kilobytes)) && m.sizePrompt?.hint == "Can't go under 74.3 KB", "no usual number fits")
+    bench.type("60")
+    #expect(m.sizePrompt?.hint == "Can't go under 74.3 KB" && !m.slices[0].isEnabled)
+    m.press(11)
+    m.press(11)
+    bench.type("75")
+    #expect(m.sizePrompt?.hint == nil && m.slices[0].isEnabled)
+    m.press(0)
+    #expect(engine.picks.map(\.size) == [.bytes(75_000)])
+  }
+
+  @Test func aFileThatCannotShrinkSaysSo() async {
+    let stuck = FileMeasure(bytes: 81_800, smallestBytes: 81_800)
+    let one = await opened([stuck]).0.model
+    #expect(one.page == .formats(group: nil, offset: 0) && one.caption == "Already as small as it can be")
+    let two = await opened([stuck, FileMeasure(bytes: 40_000, smallestBytes: 10_000)]).0.model
+    #expect(two.page == .formats(group: nil, offset: 0) && two.caption == "The largest one can't get any smaller")
+  }
+
   // MARK: Units and numbers
 
   @Test func unitsThatWorkForEveryFile() {

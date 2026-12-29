@@ -133,8 +133,10 @@ extension Size {
 }
 
 extension Failure {
+  /// A try can come out larger than the file is now, so the file itself is always one of the sizes it can have.
   static func tooSmall(_ s: Source, _ limit: Int, smallest: Int, about: Bool = false) -> Failure {
-    Failure("\(s.name) can't get under \(Size.words(limit)). The smallest it can be is \(about ? "about " : "")\(Size.atLeast(smallest)).")
+    guard smallest < s.bytes ?? .max else { return Failure("\(s.name) is already as small as it can be.") }
+    return Failure("\(s.name) can't get under \(Size.words(limit)). The smallest it can be is \(about ? "about " : "")\(Size.atLeast(smallest)).")
   }
 }
 

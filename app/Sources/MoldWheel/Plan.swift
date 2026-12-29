@@ -61,7 +61,7 @@ struct Plan: Equatable, Sendable {
   private(set) var canCombine = false
   /// They were put in this order by hand, for the choice being changed.
   private(set) var isOrdered = false
-  /// All of them can be brought to some size.
+  /// All of them can be brought to some size, or there is a reason to give why not.
   private(set) var canResize = false
   /// What to call them.
   private(set) var caption = ""
@@ -222,7 +222,7 @@ struct Plan: Equatable, Sendable {
     isMixed = Set(current.map { sorts[sort[$0]].kind }).count > 1
     canCombine = canCombine(current)
     let known = currentMeasures
-    canResize = !known.isEmpty && known.count == current.count && !Sizing.units(for: known).isEmpty
+    canResize = !known.isEmpty && known.count == current.count && (!Sizing.units(for: known).isEmpty || Sizing.stuck(known) != nil)
     let isStarted = batch.map { $0.files.count < $0.size } ?? false
     caption = isStarted && current.count > 1 ? "\(current.count) files left" : name(of: current)
   }

@@ -1,5 +1,7 @@
 //! Helper for the formats macOS can't handle itself. Mold runs it as
 //! `mold-rust <operation> <input> <output> [options]`; errors go to stderr.
+mod pdf;
+
 use calamine::{open_workbook_auto_from_rs, Data, Reader};
 use serde_json::{json, Map, Number, Value};
 use std::error::Error;
@@ -20,6 +22,7 @@ fn main() {
         ["mp3", i, o, kbps] => mp3(i, o, kbps),
         ["jxl", i, o, w, h, c] => jxl(i, o, w, h, c),
         ["obj", i, o] => obj(i, o),
+        ["pdf", i, o, level, gentle, effort] => pdf::shrink(i, o, level, gentle, effort),
         ["yaml", i, o] => yaml(i, o),
         ["cbor", i, o] => pack(i, o, false),
         ["msgpack", i, o] => pack(i, o, true),

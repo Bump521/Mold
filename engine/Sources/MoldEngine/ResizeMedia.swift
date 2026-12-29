@@ -121,7 +121,13 @@ enum MediaSize {
     }
     let out = job.temp(s.format)
     try run(s, info, streams(s, info) + filter(w, h) + v + Media.audioForVideo(info, s.format, q) + container(s, codec) + ["file:" + out.path], part: 0...1, job)
-    return out
+    guard let now = s.bytes, let made = Source(out).bytes, made > now, w * h < info.width * info.height, codec.name != "prores", info.duration > 0, info.frames > 0 else { return out }
+    // A video with a low rate would grow at a set quality, even with fewer pixels. Give it a rate that fits.
+    let smaller = Double(w * h) / Double(info.width * info.height), light = job.temp(s.format)
+    var plan = plan(s, info, codec, Double(now) * 0.95 * max(smaller, 0.5))
+    (plan.width, plan.height, plan.frames) = (w, h, info.frames)
+    try encode(s, info, codec, plan, to: light, part: 0...1, job)
+    return Source(light).bytes ?? .max < made ? light : out
   }
 
   private static func filter(_ w: Int, _ h: Int) -> [String] { ["-vf", "scale=\(w):\(h):flags=lanczos,setsar=1"] }

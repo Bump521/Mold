@@ -219,7 +219,7 @@ extension Bench {
 @MainActor
 @Suite struct OrderLooks {
   private func slices(_ count: Int, offset: Int = 0) -> [Slice] {
-    [Slice("Combine", nil, .join)] + (0..<count).map { Slice("\($0 + 1 + offset)", nil, .place($0)) }
+    [Slice("Merge", nil, .join)] + (0..<count).map { Slice("\($0 + 1 + offset)", nil, .place($0)) }
   }
 
   private static let shapes = [0.3, 0.5625, 0.707, 0.75, 1, 1.333, 1.5, 1.7778, 3]
@@ -229,7 +229,7 @@ extension Bench {
   @Test(arguments: 2...24) func everythingFits(count: Int) {
     for offset in [0, 76, 876] where offset == 0 || count == 24 {
       let slices = slices(count, offset: offset), geometry = WheelGeometry(for: slices), layout = OrderLayout.of(slices), labels = LabelFit.page(slices)
-      #expect(LabelFit.fits("Combine", size: labels.layouts[0].lines[0].size, index: 0, count: min(count + 1, 6)) && labels.layouts[0].lines[0].size >= 13)
+      #expect(LabelFit.fits("Merge", size: labels.layouts[0].lines[0].size, index: 0, count: min(count + 1, 6)) && labels.layouts[0].lines[0].size >= 13)
       #expect(layout.numberSize >= 10 && layout.diameter > (count <= 7 ? 40 : 22))
       let margin = min(max(geometry.width * 6, 1.5), 6) - 0.01
       for index in 1...count {
@@ -318,13 +318,13 @@ extension Bench {
   /// Always on the first page, never hidden in a kind, and never first unless it is alone.
   @Test func onePDFIsOnTheFirstPage() async {
     let pdf = Format(id: "pdf", title: "PDF", group: "document"), zip = Format(id: "zip", title: "ZIP", group: "archive")
-    #expect(await titles([zip, pdf] + formats(2)) == ["ZIP", "PDF", "One PDF", "image0", "image1"])
-    #expect(await titles(formats(3)) == ["image0", "image1", "image2", "One PDF"])
-    #expect(await titles([]) == ["One PDF"])
+    #expect(await titles([zip, pdf] + formats(2)) == ["ZIP", "PDF", "Merge PDF", "image0", "image1"])
+    #expect(await titles(formats(3)) == ["image0", "image1", "image2", "Merge PDF"])
+    #expect(await titles([]) == ["Merge PDF"])
     #expect(await titles([pdf], canCombine: false) == ["PDF"])
-    #expect(await titles(formats(9) + formats(2, group: "document") + [zip]) == ["image0", "image1", "image2", "image3", "One PDF", "Document", "ZIP", "More"])
+    #expect(await titles(formats(9) + formats(2, group: "document") + [zip]) == ["image0", "image1", "image2", "image3", "Merge PDF", "Document", "ZIP", "More"])
     // Exactly full without it.
-    #expect(await titles(formats(8)) == ["image0", "image1", "image2", "image3", "image4", "image5", "One PDF", "More"])
+    #expect(await titles(formats(8)) == ["image0", "image1", "image2", "image3", "image4", "image5", "Merge PDF", "More"])
     for own in 1...20 {
       for others in [[], [1], [3, 1], [2, 2, 2, 2, 2], [2, 2, 2, 2, 2, 2], Array(repeating: 2, count: 9)] {
         let maker = PDFMaker(), m = model(maker)
@@ -367,7 +367,7 @@ extension Bench {
     let maker = PDFMaker(), bench = Bench(maker), m = bench.model
     await bench.showOrder([3, 1, 2].map { files(3)[$0 - 1] })
     #expect(m.page == .order && m.hole == .back && m.caption == "Drag files into order" && m.pageTitle == "Order of 3 files")
-    #expect(m.slices.map(\.title) == ["Combine", "1", "2", "3"] && bench.numbers == [1, 2, 3])
+    #expect(m.slices.map(\.title) == ["Merge", "1", "2", "3"] && bench.numbers == [1, 2, 3])
     m.highlighted = 2
     #expect(m.caption == "scan 2.png" && m.pointedFile?.file == files(3)[1])
     m.highlighted = 0
@@ -491,7 +491,7 @@ extension Bench {
     #expect(m.page == .order && bench.numbers == before)
   }
 
-  /// Over Combine the file waits at the end it had come to.
+  /// Over Merge the file waits at the end it had come to.
   @Test func combineIsNeverPassed() async throws {
     let bench = await bench(7), m = bench.model
     bench.drag(from: 5, to: 7)
@@ -652,7 +652,7 @@ extension Bench {
     #expect(m.highlighted == 7)
     bench.key(up)
     bench.key(tab, "\t")
-    #expect(m.highlighted == 7 && bench.numbers.last == 1, "Combine is not a place")
+    #expect(m.highlighted == 7 && bench.numbers.last == 1, "Merge is not a place")
   }
 
   @Test func optionArrowsMoveWithoutPickingUp() async {
@@ -704,8 +704,8 @@ extension Bench {
     let bench = Bench(PDFMaker())
     bench.listen()
     await bench.showOrder(files(3))
-    await settle { bench.names == ["Combine", "scan 1.png", "scan 2.png", "scan 3.png", "Back"] }
-    #expect(bench.names == ["Combine", "scan 1.png", "scan 2.png", "scan 3.png", "Back"])
+    await settle { bench.names == ["Merge", "scan 1.png", "scan 2.png", "scan 3.png", "Back"] }
+    #expect(bench.names == ["Merge", "scan 1.png", "scan 2.png", "scan 3.png", "Back"])
     let slots = try #require(bench.wheel).children
     #expect(bench.wheel?.label == "Order of 3 files")
     #expect(slots.map(\.value) == [nil, "1 of 3", "2 of 3", "3 of 3", nil])
@@ -719,7 +719,7 @@ extension Bench {
     await settle { bench.numbers == [2, 3, 1] }
     #expect(bench.numbers == [2, 3, 1])
     await settle { bench.names[3] == "scan 1.png" }
-    #expect(bench.names == ["Combine", "scan 2.png", "scan 3.png", "scan 1.png", "Back"])
+    #expect(bench.names == ["Merge", "scan 2.png", "scan 3.png", "scan 1.png", "Back"])
     #expect(bench.wheel?.children[3].object === first.object, "VoiceOver stays with the file")
   }
 

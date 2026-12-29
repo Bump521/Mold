@@ -7,6 +7,9 @@ import Testing
 struct ResizeTests {
   let folder: URL
   init() throws {
+    // A test runs outside this folder, where the engine wouldn't find its helper.
+    let helper = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../rust/target/release/mold-rust").standardizedFileURL.path
+    if FileManager.default.isExecutableFile(atPath: helper) { setenv("MOLD_RUST", helper, 0) }
     folder = FileManager.default.temporaryDirectory.appendingPathComponent("mold-tests-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
   }
@@ -317,6 +320,117 @@ struct ResizeTests {
     #expect(tiny.errors.first?.hasPrefix("doc.pdf can't get under 3 KB. The smallest it can be is ") == true, "\(tiny.errors)")
     #expect(await resize([file], .width(100)).errors.first?.contains("no size in pixels") == true)
     #expect(try Data(contentsOf: file) == before)
+  }
+
+  /// Two pages of words in several fonts, as a word processor writes them, with a link and a chapter.
+  func letter(_ name: String = "letter.pdf") throws -> URL {
+    let url = folder.appendingPathComponent(name), text = NSMutableAttributedString()
+    for (n, font) in ["Times New Roman", "Arial", "Georgia", "Courier New", "Verdana"].enumerated() {
+      let words = (0..<60).map { "\(["The", "quick", "brown", "fox", "jumps", "over", "lazy", "dogs"][($0 * 5 + n) % 8])\($0 * n)" }.joined(separator: " ")
+      text.append(NSAttributedString(string: words + "\n", attributes: [.font: NSFont(name: font, size: 12) ?? .systemFont(ofSize: 12)]))
+    }
+    var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+    let c = try #require(CGContext(url as CFURL, mediaBox: &box, nil)), setter = CTFramesetterCreateWithAttributedString(text)
+    for n in 0..<2 {
+      c.beginPDFPage(nil)
+      CTFrameDraw(CTFramesetterCreateFrame(setter, CFRange(location: n * 700, length: 700), CGPath(rect: box.insetBy(dx: 60, dy: 60), transform: nil), nil), c)
+      c.setURL(URL(string: "https://example.com")! as CFURL, for: CGRect(x: 60, y: 700, width: 100, height: 20))
+      c.endPDFPage()
+    }
+    c.closePDF()
+    return url
+  }
+
+  func pixels(_ url: URL) throws -> [Data] {
+    let pdf = try #require(CGPDFDocument(url as CFURL))
+    return try (1...pdf.numberOfPages).map { n in
+      let c = CGContext(data: nil, width: 612, height: 792, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      c.drawPDFPage(try #require(pdf.page(at: n)))
+      return Data(bytes: c.data!, count: c.bytesPerRow * 792)
+    }
+  }
+
+  /// macOS writes the fonts of a small PDF again and makes it larger. That size was once given as the smallest.
+  @Test func aSmallPDFNeverGrows() async throws {
+    let file = try letter(), now = size(file), m = try #require(Mold.measure(file))
+    #expect(m.smallestBytes > 0 && m.smallestBytes < now, "\(m)")
+    // What was measured can be had, looks the same, and keeps its words and links.
+    let made = try #require(await resize([file], .bytes(m.smallestBytes)).outputs.first)
+    #expect(try size(made) <= m.smallestBytes && pixels(made) == pixels(file))
+    let doc = try #require(PDFDocument(url: made))
+    #expect(doc.string == PDFDocument(url: file)?.string && doc.page(at: 1)?.annotations.first?.url?.host() == "example.com")
+
+    // Packed as tightly as can be, there is nothing left to win.
+    let least = try #require(Mold.measure(made))
+    #expect(least.smallestBytes <= least.bytes && least.smallestBytes > least.bytes * 9 / 10, "\(least)")
+    let error = try #require(await resize([made], .bytes(least.bytes / 2)).errors.first)
+    if let number = error.firstMatch(of: #/smallest it can be is ([0-9.]+) KB/#) { #expect(Double(number.1)! * 1000 <= Double(least.bytes) + 100, "\(error)") }
+    else { #expect(error == "\(made.lastPathComponent) is already as small as it can be.") }
+  }
+
+  /// Tags, attached files and page labels stay while packing tighter is enough.
+  @Test func packingAPDFLosesNothing() async throws {
+    let url = folder.appendingPathComponent("full.pdf"), words = String(repeating: "0 0 m 100 100 l S ", count: 400)
+    let objects = [
+      "<</Type/Catalog/Pages 2 0 R/StructTreeRoot 5 0 R/MarkInfo<</Marked true>>/PageLabels<</Nums[0<</S/r>>]>>/Names<</EmbeddedFiles<</Names[(a.txt)6 0 R]>>>>/Metadata 8 0 R>>",
+      "<</Type/Pages/Count 1/Kids[3 0 R]>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R/StructParents 0>>",
+      "<</Length \(words.utf8.count)>>stream\n\(words)\nendstream", "<</Type/StructTreeRoot>>",
+      "<</Type/Filespec/F(a.txt)/EF<</F 7 0 R>>>>", "<</Type/EmbeddedFile/Length 5>>stream\nhello\nendstream",
+      "<</Type/Metadata/Subtype/XML/Length 6>>stream\n<x></x\nendstream",
+    ]
+    var file = "%PDF-1.4\n", table = "xref\n0 9\n0000000000 65535 f \n"
+    for (n, object) in objects.enumerated() {
+      table += String(format: "%010d 00000 n \n", file.utf8.count)
+      file += "\(n + 1) 0 obj\n\(object)\nendobj\n"
+    }
+    file += table + "trailer<</Size 9/Root 1 0 R>>\nstartxref\n\(file.utf8.count)\n%%EOF\n"
+    try Data(file.utf8).write(to: url)
+    let made = try #require(await resize([url], .bytes(size(url) / 2)).outputs.first), pdf = try #require(CGPDFDocument(made as CFURL)), catalog = try #require(pdf.catalog)
+    for key in ["StructTreeRoot", "MarkInfo", "PageLabels", "Names"] {
+      var d: CGPDFDictionaryRef?
+      #expect(CGPDFDictionaryGetDictionary(catalog, key, &d), "\(key)")
+    }
+    var stream: CGPDFStreamRef?
+    #expect(CGPDFDictionaryGetStream(catalog, "Metadata", &stream))
+    #expect(PDFDocument(url: made)?.page(at: 0)?.label == PDFDocument(url: url)?.page(at: 0)?.label)
+    #expect(try pixels(made) == pixels(url))
+  }
+
+  // MARK: Never larger
+
+  /// A photo saved at a low quality, or a video with a low rate, grew when it lost pixels.
+  @Test func fewerPixelsAreNeverMoreBytes() async throws {
+    let photo = Self.photo(1200, 900)
+    for format in ["jpg", "heic", "avif"] {
+      let file = try save([photo], "low.\(format)", [kCGImageDestinationLossyCompressionQuality: 0.2])
+      for percent in [95.0, 80] {
+        let made = try #require(await resize([file], .percent(percent)).outputs.first)
+        #expect(size(made) <= size(file), "\(format) \(percent): \(size(file)) to \(size(made))")
+      }
+    }
+  }
+
+  @Test(.enabled(if: Tools.has("ffmpeg"))) func fewerPixelsAreNeverMoreBytesInAVideo() async throws {
+    let file = try media("low.mp4", Self.video() + ["-c:v", "h264_videotoolbox", "-b:v", "400k", "-allow_sw", "1", "-c:a", "aac", "-b:a", "48k", "-pix_fmt", "yuv420p"])
+    let made = try #require(await resize([file], .percent(90)).outputs.first)
+    #expect(size(made) <= size(file), "\(size(file)) to \(size(made))")
+  }
+
+  /// Whatever a file is, the smallest size given is never above the size it has.
+  @Test func theSmallestSizeIsNeverAboveTheFile() async throws {
+    var files = [try letter(), try pdf(), try save([Self.photo(64, 48)], "tiny.png"), try save([Self.photo(64, 48)], "tiny.jpg", [kCGImageDestinationLossyCompressionQuality: 0.05])]
+    if Tools.has("ffmpeg") {
+      files.append(try media("low.mp4", Self.video("320x240", seconds: 2, fps: 10) + ["-c:v", "h264_videotoolbox", "-b:v", "20k", "-allow_sw", "1", "-c:a", "aac", "-b:a", "16k", "-ac", "1", "-pix_fmt", "yuv420p"]))
+      files.append(try media("low.m4a", ["-f", "lavfi", "-i", "anoisesrc=d=5:c=pink:a=0.3", "-ac", "1", "-ar", "22050", "-b:a", "12k"]))
+    }
+    for file in files {
+      #expect(try #require(Mold.measure(file)).smallestBytes <= size(file), "\(file.lastPathComponent)")
+      let r = await resize([file], .bytes(150))
+      let error = try #require(r.errors.first, "\(file.lastPathComponent)")
+      if let m = error.firstMatch(of: #/smallest it can be is (?:about )?([0-9.]+) (bytes|KB)/#) {
+        #expect(Double(m.1)! * (m.2 == "KB" ? 1000 : 1) <= Double(size(file)) * 1.01 + 10, "\(error), now \(size(file))")
+      } else { #expect(error.hasSuffix("is already as small as it can be."), "\(error)") }
+    }
   }
 
   @Test func lockedPDFSaysSo() async throws {

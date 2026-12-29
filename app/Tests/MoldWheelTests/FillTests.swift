@@ -166,7 +166,7 @@ final class ScriptedConverter: Converter, @unchecked Sendable {
   @Test func theSlicesStayWhileConverting() async {
     await start([a, b])
     #expect(model.page == .converting && model.slices.isEmpty)
-    #expect(model.filling.map(\.title) == ["PDF", "One PDF"], "the wheel keeps the slices it had")
+    #expect(model.filling.map(\.title) == ["PDF", "Merge PDF"], "the wheel keeps the slices it had")
     model.back()
   }
 

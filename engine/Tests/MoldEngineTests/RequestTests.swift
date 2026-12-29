@@ -117,7 +117,7 @@ struct RequestTests {
     let r = await convert([
       Request(files: pages, target: "pdf", combine: true), Request(files: [single], target: "pdf"), Request(files: [other], target: "jpg"),
     ])
-    #expect(r.names == ["page 0 combined.pdf", "single.pdf", "other.jpg"] && r.done == [[3, 0]])
+    #expect(r.names == ["page 0 merged.pdf", "single.pdf", "other.jpg"] && r.done == [[3, 0]])
     #expect(try PDFDocument(url: #require(r.outputs[pages[0]]?.first))?.pageCount == 4)
   }
 
@@ -168,7 +168,7 @@ struct RequestTests {
       Request(files: [a, odd], size: .percent(50)), Request(files: [note, odd], target: "pdf", combine: true),
       Request(files: [note, bad], target: "pdf", combine: true), Request(files: [note], target: "html"),
     ])
-    #expect(r.names == ["a 50%.png", "b 50%.png", "n combined.pdf", "n.html"] && r.done == [[4, 1]])
+    #expect(r.names == ["a 50%.png", "b 50%.png", "n merged.pdf", "n.html"] && r.done == [[4, 1]])
     #expect(r.outputs[odd]?.count == 1 && Array(r.errors.keys) == [bad], "\(sound.lastPathComponent) stopped its PDF")
   }
 

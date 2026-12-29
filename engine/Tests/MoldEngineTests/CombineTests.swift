@@ -277,8 +277,8 @@ struct CombineTests {
 
   @Test func namesTheResultAfterTheFirstFile() async throws {
     let files = [pdf("Trip.pdf", [Self.red]), pdf("b.pdf", [Self.red])], before = try files.map { try Data(contentsOf: $0) }
-    #expect(await combine(files).outputs.map(\.lastPathComponent) == ["Trip combined.pdf"])
-    #expect(await combine(files).outputs.map(\.lastPathComponent) == ["Trip combined 2.pdf"])
+    #expect(await combine(files).outputs.map(\.lastPathComponent) == ["Trip merged.pdf"])
+    #expect(await combine(files).outputs.map(\.lastPathComponent) == ["Trip merged 2.pdf"])
     #expect(try files.map { try Data(contentsOf: $0) } == before)
   }
 
