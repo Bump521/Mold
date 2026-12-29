@@ -6,13 +6,14 @@ import Testing
 struct FakeConverter: Converter {
   var list: [Format]
   var fails = false
-  func formats(for files: [URL]) -> [Format] { list }
-  func convert(_ files: [URL], to format: String, into folder: URL, quality: Double, combine: Bool) -> AsyncStream<ConvertEvent> {
+  func inspect(_ files: [URL]) -> [FileInfo] { files.map { _ in FileInfo(kind: list.first?.group ?? "", formats: list) } }
+  func convert(_ picks: [Pick], into folder: URL, quality: Double) -> AsyncStream<ConvertEvent> {
     AsyncStream { c in
-      for f in files {
+      for pick in picks { for f in pick.files {
+        let format = pick.format.id
         c.yield(fails ? .failed(source: f, message: "Broken file")
           : .finished(source: f, outputs: [folder.appending(path: f.deletingPathExtension().lastPathComponent + "." + format)]))
-      }
+      } }
       c.finish()
     }
   }

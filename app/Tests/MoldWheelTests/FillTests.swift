@@ -7,8 +7,8 @@ final class ScriptedConverter: Converter, @unchecked Sendable {
   private(set) var send: AsyncStream<ConvertEvent>.Continuation?
   var list: [Format]
   init(_ list: [Format] = [Format(id: "pdf", title: "PDF", group: "document")]) { self.list = list }
-  func formats(for files: [URL]) -> [Format] { list }
-  func convert(_ files: [URL], to: String, into: URL, quality: Double, combine: Bool) -> AsyncStream<ConvertEvent> {
+  func inspect(_ files: [URL]) -> [FileInfo] { files.map { _ in FileInfo(kind: list.first?.group ?? "", formats: list) } }
+  func convert(_ picks: [Pick], into: URL, quality: Double) -> AsyncStream<ConvertEvent> {
     AsyncStream { send = $0 }
   }
 }

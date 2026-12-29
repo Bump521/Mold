@@ -12,7 +12,7 @@ import Testing
     ("ttf", "font"), ("obj", "model"), ("srt", "subtitle"),
   ])
   func ownKindComesFirst(name: String, group: String) {
-    let formats = EngineConverter().formats(for: [URL(filePath: "/tmp/sample.\(name)")])
+    let formats = EngineConverter().inspect([URL(filePath: "/tmp/sample.\(name)")])[0].formats
     #expect(formats.first?.group == group)
   }
 
@@ -30,9 +30,9 @@ import Testing
     try Data(text.utf8).write(to: source)
 
     let engine = EngineConverter()
-    #expect(engine.formats(for: [source]).contains { $0.id == target })
+    let format = try #require(engine.inspect([source])[0].formats.first { $0.id == target })
     var outputs: [URL] = []
-    for await event in engine.convert([source], to: target, into: folder, quality: 0.85, combine: false) {
+    for await event in engine.convert([Pick(files: [source], format: format)], into: folder, quality: 0.85) {
       if case .finished(_, let urls) = event { outputs += urls }
       if case .failed(_, let message) = event { Issue.record("\(name) to \(target): \(message)") }
     }
