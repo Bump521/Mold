@@ -104,6 +104,20 @@ extension Bench {
     #expect(bench.wheel?.spoken?.contains(position) == true)
   }
 
+  @Test func aChoiceIsReadWithItsFormat() async throws {
+    let bench = Bench(MixedConverter()), model = bench.model
+    bench.listen()
+    model.load(["drum take 1.mp3", "drum take 2.mp3", "poster.png"].map { URL(filePath: "/tmp/\($0)") })
+    await settle { model.appliesToAll != nil }
+    model.toggleAppliesToAll()
+    for title in ["WAV", "Skip", "JPG"] { model.press(try #require(model.slices.firstIndex { $0.title == title })) }
+    #expect(model.page == .review(offset: 0))
+    await settle { bench.names.first == "Convert" }
+    let choices = try #require(bench.wheel).children
+    #expect(choices.map(\.label) == ["Convert", "drum take 1.mp3", "drum take 2.mp3", "poster.png", "Back"])
+    #expect(choices.map(\.value) == [nil, "WAV", "Skipped", "JPG", nil])
+  }
+
   @Test func statesAreDescribed() async throws {
     let bench = Bench()
     bench.listen()
@@ -217,6 +231,23 @@ private final class Counter: @unchecked Sendable { var count = 0 }
     bench.key(0, "a")
     await settle { heard.texts.count == 2 }
     #expect(heard.texts.last?.contains(all) == true && heard.texts.last?.contains(position) == false)
+  }
+
+  @Test func theFlowFromFileToFile() async throws {
+    let bench = Bench(MixedConverter()), model = bench.model, heard = await listen(bench)
+    model.load(["drum take 1.mp3", "drum take 2.mp3", "poster.png"].map { URL(filePath: "/tmp/\($0)") })
+    await settle { heard.texts.last == "Formats for 3 files" }
+    heard.texts = []
+    model.toggleAppliesToAll()
+    await settle { heard.texts.count == 1 }
+    for (index, title) in ["WAV", "FLAC", "JPG"].enumerated() {
+      model.press(try #require(model.slices.firstIndex { $0.title == title }))
+      await settle { heard.texts.count == index + 2 }
+    }
+    #expect(
+      heard.texts == [
+        "drum take 1.mp3, 1 of 3. Formats", "drum take 2.mp3, 2 of 3. Formats", "poster.png, 3 of 3. Formats", "Review",
+      ])
   }
 
   /// Another page about the same file: the file, its place, and then the page, each once.

@@ -157,7 +157,7 @@ private struct Pills: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    let soft = reduceMotion ? nil : WheelMotion.soft, isForOne = model.appliesToAll == false
+    let soft = reduceMotion ? nil : WheelMotion.soft, isForOne = model.position != nil
     ZStack {
       if isShown, let text = model.caption {
         Caption(text: text, position: model.note == nil ? model.position : nil, isSentence: isMessage, isAbove: model.isCaptionAbove)
