@@ -238,12 +238,13 @@ enum Documents {
   static func mergePDF(_ inputs: [Source], job: Job) throws -> [Output] {
     let merged = PDFDocument()
     for (n, s) in inputs.enumerated() {
-      try job.check()
-      var part = s.url
-      if s.format != "pdf" { part = try Routes.convert([s], to: "pdf", job: job)[0].file }
-      let pdf = try openPDF(Source(part, madeFrom: s))
-      for i in 0..<pdf.pageCount { if let page = pdf.page(at: i) { merged.insert(page, at: merged.pageCount) } }
-      job.progress(Double(n + 1) / Double(inputs.count))
+      try job.part(n, of: inputs.count) {
+        try job.check()
+        var part = s.url
+        if s.format != "pdf" { part = try Routes.convert([s], to: "pdf", job: job)[0].file }
+        let pdf = try openPDF(Source(part, madeFrom: s))
+        for i in 0..<pdf.pageCount { if let page = pdf.page(at: i) { merged.insert(page, at: merged.pageCount) } }
+      }
     }
     let out = job.temp("pdf")
     guard merged.write(to: out) else { throw Failure("Mold couldn't create the PDF.") }
