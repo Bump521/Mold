@@ -16,8 +16,29 @@ public struct EngineConverter: Converter {
     var options = Options()
     options.quality = quality
     options.combine = combine
-    let events = Mold.convert(files, to: format, into: folder, options: options)
-    return AsyncStream { continuation in
+    return Self.pass(Mold.convert(files, to: format, into: folder, options: options))
+  }
+
+  public func measure(_ file: URL) -> FileMeasure? {
+    Mold.measure(file).map {
+      FileMeasure(
+        bytes: $0.bytes, width: $0.width, height: $0.height, canLimitBytes: $0.canLimitBytes, canScale: $0.canScale,
+        smallestBytes: $0.smallestBytes, longestSide: $0.longestSide)
+    }
+  }
+
+  public func resize(_ files: [URL], to size: FileSize, into folder: URL, quality: Double) -> AsyncStream<ConvertEvent> {
+    let size: Size = switch size {
+    case .bytes(let count): .bytes(count)
+    case .width(let pixels): .width(pixels)
+    case .height(let pixels): .height(pixels)
+    case .percent(let percent): .percent(percent)
+    }
+    return Self.pass(Mold.resize(files, to: size, into: folder, options: Options(quality: quality)))
+  }
+
+  private static func pass(_ events: AsyncStream<Event>) -> AsyncStream<ConvertEvent> {
+    AsyncStream { continuation in
       let task = Task {
         for await event in events {
           switch event {
