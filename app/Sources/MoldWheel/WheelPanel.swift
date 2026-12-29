@@ -32,7 +32,7 @@ final class WheelInputView: NSView {
 
   private let model: WheelModel
   /// Where the mouse button went down, and on which page. A click counts only if it ends there too.
-  private var down: (target: Target, turn: Int)?
+  private var down: (target: Target, turn: Int, point: CGPoint)?
   let speaker: WheelSpeaker
   /// Answers a shortcut that can't be used now.
   lazy var refuse: () -> Void = { [weak self] in if self?.isShown == true { NSSound.beep() } }
@@ -75,7 +75,7 @@ final class WheelInputView: NSView {
 
   private var focused: Any? {
     guard let window, let index = model.highlighted else { return subviews.first?.accessibilityChildren()?.first }
-    let geometry = WheelGeometry(count: model.slices.count)
+    let geometry = model.geometry
     let place = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
     let point = convert(NSPoint(x: bounds.midX + place.x, y: bounds.midY - place.y), to: nil)
     return subviews.first?.accessibilityHitTest(window.convertPoint(toScreen: point))
@@ -112,13 +112,24 @@ final class WheelInputView: NSView {
     showPressed()
   }
   override func mouseExited(with event: NSEvent) {
-    model.highlighted = nil
+    if !model.isCarrying { model.highlighted = nil }
     showPressed()
   }
-  override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
+  override func mouseDragged(with event: NSEvent) {
+    let point = offset(event)
+    if let began = down, began.turn == model.turn, case .slice(let index) = began.target,
+      hypot(point.x - began.point.x, point.y - began.point.y) > 4, model.lift(index, toward: point)
+    {
+      // No longer a click, also if Esc puts the file back.
+      down = (.nothing, began.turn, began.point)
+    }
+    mouseMoved(with: event)
+  }
 
   private func target(_ event: NSEvent) -> Target {
     let point = offset(event)
+    // Wherever this click is, it puts the file down.
+    if model.isCarrying { return .nothing }
     if let index = model.highlighted { return .slice(index) }
     if WheelGeometry.isHole(point) { return .hole }
     return hypot(point.x, point.y) > WheelGeometry.outerRadius ? .outside : .nothing
@@ -134,7 +145,7 @@ final class WheelInputView: NSView {
 
   override func mouseDown(with event: NSEvent) {
     model.highlight(at: offset(event))
-    down = (target(event), model.turn)
+    down = (target(event), model.turn, offset(event))
     showPressed()
   }
 
@@ -142,11 +153,17 @@ final class WheelInputView: NSView {
     model.highlight(at: offset(event))
     let began = down
     down = nil
+    if model.isCarrying {
+      model.putDown()
+      return model.highlight(at: offset(event))
+    }
     showPressed()
     let target = target(event)
     guard let began, began.target == target, began.turn == model.turn else { return }
     switch target {
-    case .slice(let index): model.press(index)
+    case .slice(let index):
+      model.press(index)
+      model.follow(to: offset(event))
     case .hole: model.back()
     case .outside: model.host?.dismiss()
     case .nothing: break
@@ -160,6 +177,7 @@ final class WheelInputView: NSView {
     guard model.isOpen else { return }
     let keys = event.modifierFlags
     guard !keys.contains(.command) else { return super.keyDown(with: event) }
+    if model.arrange(event) { return }
     switch event.keyCode {
     case 123: move { model.moveHighlight(toward: .left) }
     case 124: move { model.moveHighlight(toward: .right) }

@@ -155,6 +155,8 @@ final class ScriptedConverter: Converter, @unchecked Sendable {
 
   @Test func combiningFilesCountsAsOneJob() async {
     await start([a, b], slice: 1)
+    #expect(model.page == .order)
+    model.press(0)
     converter.send?.yield(.progress(source: a, fraction: 0.8))
     await settle { model.progress != nil }
     #expect(model.progress == 0.8)

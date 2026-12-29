@@ -31,7 +31,7 @@ extension WheelModel {
 
   func moveHighlight(toward arrow: Arrow) {
     let enabled = slices.map(\.isEnabled)
-    let index = WheelGeometry(count: enabled.count).slice(from: highlighted, toward: arrow.angle, enabled: enabled)
+    let index = geometry.slice(from: highlighted, toward: arrow.angle, enabled: enabled)
     if highlighted != index { highlighted = index }
   }
 
