@@ -16,9 +16,9 @@ struct SizePrompt: Equatable {
 
   /// The sentence as VoiceOver reads it.
   var spoken: String {
-    let blanks = [number, unit ?? ""].map { $0.isEmpty ? "blank" : $0.replacingOccurrences(of: "px", with: "pixels") }
+    let blanks = [number, unit ?? ""].map { $0.isEmpty ? "blank" : $0 }
     let sentence = "\(words) \(blanks[0] == blanks[1] ? "blank" : blanks.joined(separator: blanks[1] == "%" ? "" : " "))"
-    return [sentence, hint].compactMap(\.self).joined(separator: ". ")
+    return [sentence, hint].compactMap(\.self).joined(separator: ". ").replacingOccurrences(of: "px", with: "pixels")
   }
 }
 
@@ -66,25 +66,24 @@ private struct SizeText: View {
     let quiet = contrast == .increased ? 1 : 0.75
     VStack(spacing: 5) {
       HStack(spacing: 5) {
-        Text(prompt.words).fontWeight(.medium).opacity(quiet)
+        Text(prompt.words).fontWeight(.medium).fixedSize().opacity(quiet)
         HStack(spacing: prompt.unit == "%" && !prompt.isUnitOpen ? 2 : 5) {
-          blank(prompt.number, width: prompt.isTyping ? 64 : 44)
-          if prompt.isUnitOpen { blank(prompt.unit ?? "", width: 60) } else { Text(prompt.unit ?? "").fontWeight(.semibold) }
+          blank(prompt.number, width: prompt.isTyping ? 66 : 48)
+          if prompt.isUnitOpen { blank(prompt.unit ?? "", width: 60) } else { Text(prompt.unit ?? "").fontWeight(.semibold).fixedSize() }
         }
       }
       .font(.system(size: 13, design: .rounded))
       if let hint = prompt.hint {
-        Text(hint).font(.system(size: 11, weight: .medium, design: .rounded)).opacity(quiet)
+        Text(hint).font(.system(size: 11, weight: .medium, design: .rounded)).fixedSize().opacity(quiet)
       }
     }
-    .lineLimit(1)
-    .fixedSize()
   }
 
   private func blank(_ text: String, width: CGFloat) -> some View {
     Text(text.isEmpty ? " " : text)
       .fontWeight(.semibold)
       .monospacedDigit()
+      .fixedSize()
       .padding(.horizontal, 6)
       .frame(minWidth: width)
       // Reaches past the line without making it taller.

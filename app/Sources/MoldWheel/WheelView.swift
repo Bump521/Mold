@@ -151,7 +151,7 @@ public struct WheelView: View {
   private var isMessage: Bool {
     if model.note != nil { return true }
     return switch model.page {
-    case .done: model.outputs.isEmpty
+    case .done: model.outputs.isEmpty || model.outcome != nil
     case .settings, .shortcuts, .errors: true
     default: false
     }

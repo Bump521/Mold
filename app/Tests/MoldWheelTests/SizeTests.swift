@@ -236,6 +236,19 @@ extension Bench {
     #expect(size().height <= Caption.room)
   }
 
+  /// A blank grows with its text and never cuts it.
+  @Test func nothingInTheSentenceIsCut() {
+    func width(_ prompt: SizePrompt) -> CGFloat { NSHostingView(rootView: SizePill(prompt: prompt, all: [])).fittingSize.width }
+    func text(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width }
+    for (number, unit) in [("3840", "px wide"), ("100000", "px tall"), ("888888888888", "MB")] {
+      for isUnitOpen in [false, true] {
+        let whole = width(SizePrompt(words: "Shrink each to under", number: number, unit: unit, isUnitOpen: isUnitOpen))
+        // The margins and the insides of the blank come on top.
+        #expect(whole > text("Shrink each to under") + text(number) + text(unit) + 28 + 12)
+      }
+    }
+  }
+
   // MARK: The pad
 
   @Test func thePadIsAClock() async {

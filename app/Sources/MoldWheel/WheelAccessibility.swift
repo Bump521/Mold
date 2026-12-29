@@ -73,7 +73,9 @@ private struct Spot: Shape {
 extension Slice {
   /// Symbols such as ⌃ don't read well.
   fileprivate var spokenTitle: String {
-    if case .setShortcut(let shortcut) = action { shortcut.spokenName } else { title.replacingOccurrences(of: "px", with: "pixels") }
+    if case .setShortcut(let shortcut) = action { shortcut.spokenName }
+    else if case .size = action { title.replacingOccurrences(of: "px", with: "pixels") }
+    else { title }
   }
 
   /// What the slice stands at, or why its file failed.
