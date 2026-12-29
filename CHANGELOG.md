@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- One PDF now also takes PDFs, alone or mixed with images and documents, and opens a page where you drag the files into order first
+- In one PDF, images get paper-sized pages in their own shape, and each file gets a bookmark
 - Clicking the ring in the menu bar opens a menu with Open Wheel, Choose Files…, Settings…, About Mold and Quit Mold
 - Settings show what they are set to, and say in the wheel when a shortcut is taken or a permission is missing. The menu bar opens them in the wheel too
 - The shortcuts are now Control-Option-click, Control-Command-M, Option-Shift-Space and Option-Space. Control-Option-M is gone, because VoiceOver uses those keys

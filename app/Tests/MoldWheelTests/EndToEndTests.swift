@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import Testing
 @testable import MoldBridge
 @testable import MoldWheel
@@ -56,7 +57,22 @@ final class FakeHost: WheelHost {
   func click(_ title: String) throws {
     let slices = model.slices
     let index = try #require(slices.firstIndex { $0.title == title }, "no \(title) in \(slices.map(\.title))")
-    click(WheelGeometry.point(angle: WheelGeometry(count: slices.count).mid(index), radius: 105))
+    click(WheelGeometry.point(angle: model.geometry.mid(index), radius: 105))
+  }
+
+  /// Drags with real mouse events from the middle of one slice to another.
+  func drag(_ from: Int, to: Int) {
+    let geometry = model.geometry, middle = WheelView.side / 2
+    func send(_ type: NSEvent.EventType, _ angle: Double) -> NSEvent {
+      let at = WheelGeometry.point(angle: angle, radius: 105)
+      return NSEvent.mouseEvent(
+        with: type, location: NSPoint(x: middle + at.x, y: middle - at.y), modifierFlags: [], timestamp: 0,
+        windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    let view = panel.contentView!, start = geometry.mid(from), end = geometry.mid(to)
+    view.mouseDown(with: send(.leftMouseDown, start))
+    for step in 1...20 { view.mouseDragged(with: send(.leftMouseDragged, start + (end - start) * Double(step) / 20)) }
+    view.mouseUp(with: send(.leftMouseUp, end))
   }
 
   func picture(_ name: String) throws -> URL {
@@ -81,6 +97,52 @@ final class FakeHost: WheelHost {
     #expect(try Data(contentsOf: source) == before)
     try click("Show in Finder")
     #expect(host.revealed == [output] && host.dismissed == 1)
+  }
+
+  /// A one-page PDF of this width.
+  func document(_ name: String, width: Double, password: String? = nil) throws -> URL {
+    let url = folder.appending(path: name), page = PDFPage()
+    page.setBounds(CGRect(x: 0, y: 0, width: width, height: 400), for: .mediaBox)
+    let pdf = PDFDocument()
+    pdf.insert(page, at: 0)
+    let options = password.map { [PDFDocumentWriteOption.userPasswordOption: $0, .ownerPasswordOption: $0] } ?? [:]
+    #expect(pdf.write(to: url, withOptions: options))
+    return url
+  }
+
+  /// Two PDFs and a picture, which share no way to "PDF", dragged into another order and combined.
+  @Test func draggingFilesSetsTheOrderOfThePages() async throws {
+    let sources = [try document("c.pdf", width: 300), try picture("b.png"), try document("a.pdf", width: 200)]
+    let before = try sources.map { try Data(contentsOf: $0) }
+    model.load(sources)
+    await settle { if case .formats = model.page { true } else { false } }
+    try click("One PDF")
+    #expect(model.page == .order && model.orderPage.order.files.map(\.lastPathComponent) == ["a.pdf", "b.png", "c.pdf"])
+    drag(3, to: 1)
+    #expect(model.orderPage.order.files.map(\.lastPathComponent) == ["c.pdf", "a.pdf", "b.png"])
+    try click("Combine")
+    await settle { model.page == .done }
+    let output = try #require(model.outputs.first, "failed: \(model.failures)"), pdf = try #require(PDFDocument(url: output))
+    #expect(output.lastPathComponent == "c combined.pdf" && model.outputs.count == 1)
+    // The picture is 4 by 3 and fits the first page, which is 300 by 400, or 400 by 300 on its side.
+    #expect((0..<pdf.pageCount).map { pdf.page(at: $0)!.bounds(for: .cropBox).width.rounded() } == [300, 200, 400])
+    #expect(try sources.map { try Data(contentsOf: $0) } == before)
+  }
+
+  @Test func aLockedPDFStopsItAndKeepsTheOrder() async throws {
+    let sources = [try document("a.pdf", width: 200), try document("locked.pdf", width: 200, password: "harbor"), try picture("c.png")]
+    model.load(sources)
+    await settle { if case .formats = model.page { true } else { false } }
+    try click("One PDF")
+    drag(2, to: 1)
+    try click("Combine")
+    await settle { model.page == .done }
+    #expect(model.outputs.isEmpty && model.failures.map(\.file.lastPathComponent) == ["locked.pdf"])
+    #expect(model.caption?.contains("locked.pdf") == true && model.caption?.contains("password") == true)
+    try click("Convert Again")
+    await settle { if case .formats = model.page { true } else { false } }
+    try click("One PDF")
+    #expect(model.orderPage.order.files.map(\.lastPathComponent) == ["c.png", "a.pdf", "locked.pdf"])
   }
 
   @Test func holeStepsBackThenCloses() throws {

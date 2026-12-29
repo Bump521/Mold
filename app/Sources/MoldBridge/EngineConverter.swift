@@ -10,6 +10,8 @@ public struct EngineConverter: Converter {
     Mold.targets(for: files).map { Format(id: $0.id, title: $0.title, group: $0.group.rawValue) }
   }
 
+  public func canCombine(_ files: [URL]) -> Bool { Mold.canCombine(files) }
+
   public func convert(_ files: [URL], to format: String, into folder: URL, quality: Double, combine: Bool)
     -> AsyncStream<ConvertEvent>
   {
