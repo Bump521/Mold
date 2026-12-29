@@ -6,6 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 OUT="$ROOT/.release"
+# Xcode's compiler, the one the tests run with, even when the command line tools are selected.
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 [ -z "$(git status --porcelain)" ] || { echo "error: commit or remove your changes first" >&2; exit 1; }
 
 rm -rf "$OUT"

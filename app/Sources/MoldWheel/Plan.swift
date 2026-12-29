@@ -132,10 +132,11 @@ struct Plan: Equatable, Sendable {
   func measure(of file: URL) -> FileMeasure? { files.firstIndex(of: file).flatMap { measures[$0] } }
 
   var picks: [Pick] {
-    choices.compactMap { choice in
+    choices.compactMap { choice -> Pick? in
       guard let format = choice.format else { return nil }
-      let files = choice.files.map { files[$0] }
-      return choice.size.map { Pick(files: files, size: $0, title: format.title) } ?? Pick(files: files, format: format, combine: choice.combine)
+      let files = choice.files.map { self.files[$0] }
+      if let size = choice.size { return Pick(files: files, size: size, title: format.title) }
+      return Pick(files: files, format: format, combine: choice.combine)
     }
   }
 
