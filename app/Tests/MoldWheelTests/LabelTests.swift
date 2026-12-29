@@ -134,6 +134,56 @@ import Testing
     }
   }
 
+  static func review(_ choices: [(String, String)]) -> [Slice] {
+    var main = Slice("Convert", nil, .convertAll)
+    main.isMain = true
+    return [main] + choices.enumerated().map { index, choice in
+      var slice = Slice(choice.0, nil, .choice(index), detail: choice.1)
+      slice.isName = !choice.0.hasSuffix(" files")
+      return slice
+    }
+  }
+
+  /// Every format is shown whole under every kind of name, in every place there is.
+  @Test func theChoicesOnTheReviewPageFit() {
+    let names = ["Interview with the whole team about the new building, part 2.mov", "drum take 3 90 bpm.mp3", "20 image files", "a.jpg", "128 subtitle files", "WWWWWWWWWWWWWWWWWWWWWWW.numbers", "写真とビデオのフォルダ.zip"]
+    let kinds = ["TrueType / OpenType", "MP4 (HEVC)", "WAV", "Apple Lossless", "Skipped", "Comic (CBZ)", "Property list", "OpenDocument"]
+    func letters(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+    for count in 2...WheelModel.maxSlices {
+      for shift in 0..<(names.count * kinds.count) {
+        let slices = Self.review((1..<count).map { (names[($0 + shift) % names.count], kinds[($0 + shift) % kinds.count]) })
+        Self.expectFit(slices)
+        for (slice, layout) in zip(slices, LabelFit.page(slices).layouts).dropFirst() {
+          let format = layout.lines.filter(\.isDetail).map(\.text).joined(), name = layout.lines.filter { !$0.isDetail }.map(\.text).joined()
+          #expect(letters(format) == letters(slice.detail!), "\(format) of \(slice.title) in \(count)")
+          #expect(letters(name) == letters(slice.title) || (slice.isName && name.contains("…") && name.count >= 8), "\(name)")
+          #expect(abs(layout.boxes.map(\.minY).min()! + layout.lines.last!.baseline) < 0.01, "centred")
+        }
+      }
+    }
+  }
+
+  /// A format no slice has room for is cut, and stays inside.
+  @Test func aFormatThatIsFarTooLongIsCut() {
+    for count in 2...WheelModel.maxSlices {
+      let slices = Self.review((1..<count).map { ($0 % 2 == 0 ? "20 image files" : "drum take \($0).mp3", String(repeating: "W", count: 60)) })
+      Self.expectFit(slices)
+    }
+  }
+
+  /// Names that differ only where they would be cut keep that part.
+  @Test func similarNamesCanBeToldApart() {
+    for count in 3...WheelModel.maxSlices {
+      for format in ["WAV", "Apple Lossless"] {
+        let slices = Self.review((1..<count).map { ("drum take \($0) 90 bpm.mp3", format) })
+        Self.expectFit(slices)
+        for (index, text) in LabelFit.page(slices).texts.enumerated().dropFirst() {
+          #expect(text.contains("\(index)") && text.hasSuffix(".mp3"), "\(text) in \(count)")
+        }
+      }
+    }
+  }
+
   @Test func nothingIsEverSmallerThanTenPoints() {
     #expect(LabelFit.sizes.allSatisfy { $0 >= 10 })
     for size in LabelFit.sizes {
@@ -210,7 +260,8 @@ import Testing
     #expect((45...50).contains(height(sentence + sentence)))
     let most = height(String(repeating: sentence, count: 20))
     #expect(most > 60 && most <= Caption.room)
-    #expect(WheelView.captionReach <= WheelView.side / 2)
+    // With room for the shadow.
+    #expect(WheelView.captionReach + 10 <= WheelView.side / 2)
   }
 
   @Test func narrowSlicesHoldTheirLabelsFurtherOut() {

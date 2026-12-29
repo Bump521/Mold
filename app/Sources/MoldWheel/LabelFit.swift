@@ -19,36 +19,58 @@ struct LabelFit: Equatable {
   private static var known: [[String]: LabelFit] = [:]
 
   static func page(_ slices: [Slice]) -> LabelFit {
-    let key = slices.map { "\($0.isOn ? "✓" : $0.isName ? "n" : $0.symbol == nil ? "-" : "+")\($0.title)\n\($0.detail ?? "")" }
+    let key = slices.map { "\($0.isOn ? "✓" : $0.isName ? "n" : $0.isChoice ? "c" : $0.symbol == nil ? "-" : "+")\($0.title)\n\($0.detail ?? "")" }
     if let fit = known[key] { return fit }
     // Any option on this page can be chosen next, so each leaves room for the checkmark.
     let isChoice = slices.contains(where: \.isOn)
-    var size = sizes.last!, texts = slices.map(\.title)
+    var size = sizes.last!, labels = slices.map { ($0.title, $0.detail) }
     // Files' names are cut to fit, so they don't decide the size. A smaller one shows more of them.
-    let hasNames = slices.contains(where: \.isName)
-    for candidate in sizes where !hasNames || candidate <= 12 {
-      let fitting = slices.enumerated().map { index, slice in
-        slice.isName ? cutMiddle(slice.title, size: candidate, index: index, count: slices.count) : breaks(slice.title).first {
+    let names = slices.filter(\.isName).map(\.title)
+    for candidate in sizes where names.isEmpty || candidate <= 12 {
+      let fitting = slices.enumerated().map { index, slice -> (String, String?)? in
+        if slice.isName || slice.isChoice { return choice(slice, among: names, size: candidate, index: index, count: slices.count) }
+        let title = breaks(slice.title).first {
           // The second line is cut to fit, so it never makes the titles smaller.
           fits(
             $0, size: candidate, symbol: isChoice ? LabelLayout.checkmark : slice.symbol, detail: slice.detail.map { _ in "…" },
             index: index, count: slices.count)
         }
+        return title.map { ($0, slice.detail) }
       }
-      if !fitting.contains(nil) {
+      if fitting.allSatisfy({ $0 != nil }) {
         size = candidate
-        texts = fitting.compactMap(\.self)
+        labels = fitting.compactMap(\.self)
         break
       }
     }
+    let texts = labels.map(\.0)
     let layouts = slices.indices.map { index in
       let slice = slices[index], symbol = slice.isOn ? LabelLayout.checkmark : slice.symbol
-      let detail = slice.detail.map { cut($0, under: texts[index], size: size, symbol: symbol, index: index, count: slices.count) }
+      let detail = labels[index].1.map { cut($0, under: texts[index], size: size, symbol: symbol, index: index, count: slices.count) }
       return LabelLayout(texts[index], size: size, symbol: symbol, detail: detail)
     }
     let fit = LabelFit(size: size, texts: texts, layouts: layouts)
     known[key] = fit
     return fit
+  }
+
+  /// A file, or a text for several, and the format it becomes. The format is shown whole, on two lines
+  /// if it has to be. A name gives way to it, but always shows enough to tell it from the others.
+  private static func choice(_ slice: Slice, among names: [String], size: CGFloat, index: Int, count: Int) -> (String, String?)? {
+    let details: [String?] = slice.detail.map(breaks) ?? [nil]
+    for detail in details {
+      if slice.isName {
+        let name = cutMiddle(slice.title, among: names, detail: detail, size: size, index: index, count: count)
+        if detail == nil || !name.contains("…") || name.count >= 9 { return (name, detail) }
+      } else if let title = breaks(slice.title).first(where: { fits($0, size: size, detail: detail, index: index, count: count) }) {
+        return (title, detail)
+      }
+    }
+    guard size == sizes.last else { return nil }
+    // Not even the smallest size shows it whole, so `cut` shortens the format.
+    let least = slice.detail.map { _ in "…" }
+    if slice.isName { return (cutMiddle(slice.title, among: names, detail: least, size: size, index: index, count: count), slice.detail) }
+    return (breaks(slice.title).first { fits($0, size: size, detail: least, index: index, count: count) } ?? slice.title, slice.detail)
   }
 
   /// As much of a second line as its slice has room for, ending in "…" if some is missing.
@@ -64,9 +86,9 @@ struct LabelFit: Equatable {
   }
 
   /// A file's name on one line, or split where it has a gap. Too long for that, it loses its middle,
-  /// so that the ending still shows.
-  static func cutMiddle(_ name: String, size: CGFloat, index: Int, count: Int) -> String {
-    func fits(_ text: String) -> Bool { Self.fits(text, size: size, index: index, count: count) }
+  /// so that the ending still shows. `names` are all names on the page, which must not look the same.
+  static func cutMiddle(_ name: String, among names: [String] = [], detail: String? = nil, size: CGFloat, index: Int, count: Int) -> String {
+    func fits(_ text: String) -> Bool { Self.fits(text, size: size, detail: detail, index: index, count: count) }
     if fits(name) { return name }
     let letters = Array(name)
     let splits = letters.indices.dropFirst().filter { " _-.".contains(letters[$0]) || " _-".contains(letters[$0 - 1]) }
@@ -76,11 +98,29 @@ struct LabelFit: Equatable {
     if let whole = splits.lazy.map({ $0.0 + "\n" + $0.1 }).first(where: fits) { return whole }
     // No slice holds more than this many letters.
     for length in stride(from: min(name.count - 1, 60), to: 1, by: -1) {
-      let short = name.prefix((length + 1) / 2).trimmingCharacters(in: .whitespaces) + "…\n"
-        + name.suffix(length / 2).trimmingCharacters(in: .whitespaces)
-      if fits(short) { return short }
+      let head = name.prefix((length + 1) / 2), tail = name.suffix(length / 2)
+      let short = head.trimmingCharacters(in: .whitespaces) + "…\n" + tail.trimmingCharacters(in: .whitespaces)
+      guard fits(short) else { continue }
+      let same = names.filter { $0 != name && $0.hasPrefix(head) && $0.hasSuffix(tail) }
+      return same.isEmpty ? short : cutLate(name, unlike: same, fits: fits) ?? short
     }
     return "…"
+  }
+
+  /// "drum take 2 90 bpm.mp3" next to "drum take 3 90 bpm.mp3": keeps the beginning up to where they
+  /// differ, and as much of the ending as there is room for. It splits at a gap or after the "…".
+  private static func cutLate(_ name: String, unlike others: [String], fits: (String) -> Bool) -> String? {
+    let letters = Array(name)
+    var end = others.map { zip(letters, $0).prefix { $0 == $1 }.count }.max()! + 1
+    while end < letters.count, letters[end - 1].isNumber, letters[end].isNumber { end += 1 }
+    for length in stride(from: letters.count - end - 1, to: 2, by: -1) {
+      let short = Array(String(letters[..<end]) + "…" + String(letters.suffix(length)).trimmingCharacters(in: .whitespaces))
+      let splits = short.indices.dropFirst().filter { " _-".contains(short[$0]) || "_-…".contains(short[$0 - 1]) }
+        .map { (String(short[..<$0]), String(short[$0...]).trimmingCharacters(in: .whitespaces)) }
+        .sorted { max($0.0.count, $0.1.count) < max($1.0.count, $1.1.count) }
+      if let whole = splits.lazy.map({ $0.0 + "\n" + $0.1 }).first(where: fits) { return whole }
+    }
+    return nil
   }
 
   /// The title on one line, then every way to split it in two, most even first.
@@ -108,6 +148,11 @@ struct LabelFit: Equatable {
   }
 }
 
+extension Slice {
+  /// One of the choices on the review page.
+  fileprivate var isChoice: Bool { if case .choice = action { true } else { false } }
+}
+
 /// Where a label's icon and lines go, measured from the point they are centred on.
 /// It centres what the eye sees: the ink of the icon and the capital letters, not the
 /// invisible frames around them. Letters that hang below the line don't pull it off centre.
@@ -118,7 +163,7 @@ struct LabelLayout: Equatable {
     let size: CGFloat
     let x: CGFloat
     let baseline: CGFloat
-    /// The smaller, quieter line.
+    /// A smaller, quieter line.
     var isDetail = false
   }
   struct Icon: Equatable {
@@ -141,7 +186,8 @@ struct LabelLayout: Equatable {
     let drawn = symbol.flatMap { InkedSymbol.named($0, size: $0 == Self.checkmark ? 15 : 19) }
     let iconHeight = drawn.map { $0.ink.height + LabelFit.symbolGap } ?? 0
     let detailSize = max(size - 3, LabelFit.sizes.last!)
-    let detailHeight = detail == nil ? 0 : (detailSize * 1.2).rounded(.up) + 1
+    let details = detail?.components(separatedBy: "\n") ?? [], detailLine = (detailSize * 1.2).rounded(.up)
+    let detailHeight = details.isEmpty ? 0 : detailLine * CGFloat(details.count) + 1
     let top = -(iconHeight + font.capHeight + lineHeight * CGFloat(titles.count - 1) + detailHeight) / 2
 
     if let drawn {
@@ -154,8 +200,10 @@ struct LabelLayout: Equatable {
       add(title, font, size, baseline)
       baseline += lineHeight
     }
-    if let detail {
-      add(detail, Self.font(detailSize, .medium), detailSize, baseline - lineHeight + detailHeight, isDetail: true)
+    baseline += 1 + detailLine - lineHeight
+    for detail in details {
+      add(detail, Self.font(detailSize, .medium), detailSize, baseline, isDetail: true)
+      baseline += detailLine
     }
   }
 
@@ -169,7 +217,7 @@ struct LabelLayout: Equatable {
   }
 
   /// The same face as `.system(size:weight:design: .rounded)`.
-  private static func font(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+  static func font(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
     let font = NSFont.systemFont(ofSize: size, weight: weight)
     return font.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? font
   }

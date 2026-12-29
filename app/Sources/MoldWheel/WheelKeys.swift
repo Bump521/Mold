@@ -17,23 +17,38 @@ enum Arrow: CaseIterable {
 
 /// Moving the highlight from the keyboard. Dimmed slices are passed over.
 extension WheelModel {
-  /// Tab and Shift-Tab: round the ring, one slice at a time.
+  /// Tab and Shift-Tab: round the ring, one slice at a time, and then to the checkbox if there is one.
   public func moveHighlight(by step: Int) {
-    let slices = slices, count = slices.count
-    var index = highlighted ?? (step > 0 ? -1 : count)
+    let slices = slices, check = slices.count, count = check + (showsCheck ? 1 : 0)
+    var index = isCheckHighlighted && showsCheck ? check : highlighted ?? (step > 0 ? -1 : count)
     for _ in 0..<count {
       index = (index + step + count) % count
-      guard slices[index].isEnabled else { continue }
-      if highlighted != index { highlighted = index }
+      if index == check {
+        if !isCheckHighlighted { isCheckHighlighted = true }
+      } else if slices[index].isEnabled {
+        if highlighted != index { highlighted = index }
+      } else {
+        continue
+      }
       return
     }
   }
 
+  /// The arrow keys stay on the ring. From the checkbox, the one that points at the wheel leads to the nearest slice.
   func moveHighlight(toward arrow: Arrow) {
+    var arrow = arrow
+    if isCheckHighlighted, arrow == (isCaptionAbove ? .down : .up) { arrow = isCaptionAbove ? .up : .down }
     let enabled = slices.map(\.isEnabled)
     let index = WheelGeometry(count: enabled.count).slice(from: highlighted, toward: arrow.angle, enabled: enabled)
     if highlighted != index { highlighted = index }
   }
+
+  /// What Return does, and letting go of the shortcut: presses the slice or the checkbox that is highlighted.
+  public func pressHighlighted() {
+    if isCheckHighlighted { toggleCheck() } else if let highlighted { press(highlighted) }
+  }
+
+  func toggleCheck() { if showsCheck { toggleAppliesToAll() } }
 
   /// Presses the slice that does this, so the way back leads to it, if the page has one.
   func press(_ action: Slice.Action) -> Bool {
@@ -64,6 +79,13 @@ enum WheelCommand: String {
 }
 
 extension NSEvent {
+  /// The A key alone. Where the layout has no Latin letters, the key's place decides.
+  var isApplyToAll: Bool {
+    guard modifierFlags.isDisjoint(with: [.command, .shift, .option, .control]) else { return false }
+    let typed = characters?.lowercased() ?? ""
+    return typed.isEmpty || !typed.allSatisfy(\.isASCII) ? keyCode == 0 : typed == "a"
+  }
+
   /// The number on this key, also where the top row types symbols first, as on a French keyboard.
   var digit: Int? {
     if let digit = charactersIgnoringModifiers.flatMap({ Int($0) }) { return digit }

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import MoldWheel
 
@@ -51,8 +52,9 @@ final class Bench {
     view.refuse = { [weak self] in self?.refused += 1 }
   }
 
-  func showFormats() async {
-    model.load([photo])
+  /// With more than one file there is a checkbox.
+  func showFormats(for files: Int = 1) async {
+    model.load(files == 1 ? [photo] : (1...files).map { URL(filePath: "/tmp/drum take \($0).png") })
     await settle { if case .formats = model.page { true } else { false } }
   }
 
@@ -80,6 +82,7 @@ final class Bench {
     }
   }
 
+  var check: CGPoint { CGPoint(x: 0, y: CheckPill.frame(isAbove: model.isCaptionAbove).midY) }
   func place(_ index: Int) -> CGPoint { WheelGeometry.point(angle: WheelGeometry(count: model.slices.count).mid(index), radius: 105) }
 }
 
@@ -317,5 +320,175 @@ private let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UIn
     #expect(model.pressed == nil)
     bench.mouse(.leftMouseUp, bench.place(1))
     #expect(model.page == .quality && bench.host.asked.isEmpty)
+  }
+}
+
+/// "Apply to All", the checkbox under the wheel.
+@MainActor
+@Suite struct Checkbox {
+  @Test(arguments: [false, true])
+  func itStandsPastTheFilename(isAbove: Bool) {
+    let frame = CheckPill.frame(isAbove: isAbove)
+    let near = min(abs(frame.minY), abs(frame.maxY)), far = max(abs(frame.minY), abs(frame.maxY))
+    #expect(near == Caption.near + CaptionPill.height + 4 && far == WheelView.captionReach && (frame.minY < 0) == isAbove)
+    #expect(frame.midX == 0 && frame.height == 32)
+    func contains(_ x: CGFloat, _ away: CGFloat) -> Bool { CheckPill.contains(CGPoint(x: x, y: isAbove ? -away : away), isAbove: isAbove) }
+    #expect(contains(0, 214) && contains(frame.maxX + 3, 214) && contains(frame.minX - 3, 214) && contains(0, 232))
+    // Not between the pills, on the filename, further off, or on the other side of the wheel.
+    #expect(!contains(0, 196) && !contains(0, 180) && !contains(frame.maxX + 6, 214) && !contains(0, 236) && !contains(0, -214))
+  }
+
+  /// Clicks trust the measured size, so it has to be the size that is drawn.
+  @Test func theMeasuredSizeIsTheDrawnOne() {
+    for isOn in [true, false] {
+      #expect(NSHostingView(rootView: CheckPill(isOn: isOn, isHot: false, isPressed: false)).fittingSize == CheckPill.size)
+    }
+    for (text, position) in [("5 files", nil), ("drum take 3 90 bpm.mp3", "2 of 5"), (String(repeating: "long ", count: 30), "12 of 128")] {
+      let drawn = NSHostingView(rootView: CaptionPill(text: text, position: position, isSentence: false).frame(maxWidth: 300)).fittingSize
+      #expect(abs(drawn.width - CaptionPill.width(text, position: position)) < 1.5 && drawn.height == 32, "\(text)")
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func aClickHasToBeginAndEndOnIt(isAbove: Bool) async {
+    let bench = Bench(), model = bench.model
+    model.isCaptionAbove = isAbove
+    await bench.showFormats(for: 3)
+    #expect(model.appliesToAll == true)
+    bench.mouse(.leftMouseDown, bench.check)
+    #expect(model.isCheckHighlighted && model.highlighted == nil && model.pressed == nil && model.appliesToAll == true)
+    bench.mouse(.leftMouseUp, bench.check)
+    #expect(model.appliesToAll == false && model.isCheckHighlighted)
+    for (from, to) in [(bench.check, bench.place(1)), (bench.place(1), bench.check), (bench.check, .zero), (bench.check, CGPoint(x: 220, y: 0))] {
+      bench.mouse(.leftMouseDown, from)
+      bench.mouse(.leftMouseUp, to)
+    }
+    #expect(model.appliesToAll == false && bench.host.asked.isEmpty)
+    if case .formats = model.page {} else { Issue.record("left the page") }
+  }
+
+  @Test func aNearMissDoesNotCloseTheWheel() async {
+    let bench = Bench()
+    await bench.showFormats(for: 3)
+    func click(_ x: CGFloat, _ y: CGFloat) {
+      bench.mouse(.leftMouseDown, CGPoint(x: x, y: y))
+      bench.mouse(.leftMouseUp, CGPoint(x: x, y: y))
+    }
+    for y in [152, 170, 180, 194, 196, 197.5] as [CGFloat] { click(0, y) }
+    #expect(bench.host.asked.isEmpty && bench.model.appliesToAll == true)
+    click(140, 214)
+    click(0, -180)
+    #expect(bench.host.asked == ["dismiss", "dismiss"])
+    // One file has no checkbox. There every click outside the ring closes the wheel.
+    let other = Bench()
+    await other.showFormats()
+    for y in [180, 214] as [CGFloat] {
+      other.mouse(.leftMouseDown, CGPoint(x: 0, y: y))
+      other.mouse(.leftMouseUp, CGPoint(x: 0, y: y))
+    }
+    #expect(other.host.asked == ["dismiss", "dismiss"] && !other.model.isCheckHighlighted)
+  }
+
+  @Test func tabReachesItAfterTheSlices() async {
+    let bench = Bench(), model = bench.model
+    await bench.showFormats(for: 3)
+    let last = model.slices.count - 1
+    model.highlighted = last
+    bench.key(tab, "\t")
+    #expect(model.isCheckHighlighted && model.highlighted == nil)
+    bench.key(tab, "\t")
+    #expect(!model.isCheckHighlighted && model.highlighted == 0)
+    bench.key(tab, "\u{19}", .shift)
+    #expect(model.isCheckHighlighted)
+    bench.key(tab, "\u{19}", .shift)
+    #expect(model.highlighted == last && !model.isCheckHighlighted)
+  }
+
+  @Test(arguments: [(UInt16(36), "\r"), (76, "\u{3}"), (49, " ")])
+  func returnAndSpaceToggleItAndStayThere(code: UInt16, typed: String) async {
+    let bench = Bench(), model = bench.model
+    await bench.showFormats(for: 3)
+    bench.key(tab, "\u{19}", .shift)
+    for expected in [false, true] {
+      bench.key(code, typed)
+      #expect(model.appliesToAll == expected && model.isCheckHighlighted)
+      bench.key(code, typed, isRepeat: true)
+      #expect(model.appliesToAll == expected)
+    }
+  }
+
+  @Test func theAKeyTogglesItFromAnywhere() async {
+    let bench = Bench(), model = bench.model
+    await bench.showFormats(for: 3)
+    bench.key(0, "a")
+    #expect(model.appliesToAll == false && !model.isCheckHighlighted)
+    // Caps Lock, a French keyboard, and layouts without Latin letters, where the key's place decides.
+    for (code, typed, keys) in [(UInt16(0), "A", NSEvent.ModifierFlags.capsLock), (12, "a", []), (0, "ф", []), (0, "ش", [])] {
+      let before = model.appliesToAll
+      bench.key(code, typed, keys)
+      #expect(model.appliesToAll != before, "\(typed)")
+    }
+    // Held down, with modifiers, and the letter that a French keyboard has in that place.
+    let before = model.appliesToAll
+    bench.key(0, "a", isRepeat: true)
+    for keys in [NSEvent.ModifierFlags.shift, .option, .control, .command] { bench.key(0, "a", keys) }
+    bench.key(0, "q")
+    #expect(model.appliesToAll == before)
+  }
+
+  @Test func anArrowLeadsBackToTheRing() async {
+    let bench = Bench(), model = bench.model
+    await bench.showFormats(for: 3)
+    let count = model.slices.count
+    for (isAbove, toWheel) in [(false, up), (true, down)] {
+      model.isCaptionAbove = isAbove
+      for key in [left, right, up, down] {
+        model.isCheckHighlighted = true
+        bench.key(key)
+        #expect(model.highlighted != nil && !model.isCheckHighlighted)
+      }
+      model.isCheckHighlighted = true
+      bench.key(toWheel)
+      let place = WheelGeometry.point(angle: WheelGeometry(count: count).mid(model.highlighted ?? 0), radius: 105)
+      #expect(isAbove ? place.y < 0 : place.y > 0, "the slice beside the checkbox")
+    }
+    // The arrows never lead to it.
+    for key in [down, down, down, left, up, up, right] {
+      bench.key(key)
+      #expect(!model.isCheckHighlighted)
+    }
+  }
+
+  /// Letting go of the shortcut, or of a Control-Option-drag.
+  @Test func lettingGoOfTheShortcutTogglesIt() async {
+    let bench = Bench(), model = bench.model
+    await bench.showFormats(for: 3)
+    model.highlight(at: bench.check)
+    model.pressHighlighted()
+    #expect(model.appliesToAll == false)
+    model.highlight(at: .zero)
+    model.pressHighlighted()
+    #expect(model.appliesToAll == false)
+  }
+
+  @Test func aLongMessageTakesItsPlace() async {
+    let bench = Bench(), model = bench.model
+    await bench.showFormats(for: 3)
+    model.tell("Copied")
+    #expect(model.showsCheck)
+    model.tell("This message is far too long for a single line under the wheel")
+    #expect(!model.showsCheck && model.appliesToAll == true)
+    // What can't be seen can't be pressed.
+    bench.mouse(.leftMouseDown, bench.check)
+    bench.key(0, "a")
+    bench.key(36, "\r")
+    #expect(model.appliesToAll == true)
+    // A message counts as one line exactly when it is drawn on one.
+    for length in 25...60 {
+      let text = String("Mold can't convert this file, because nobody knows what it could be.".prefix(length))
+      let drawn = NSHostingView(rootView: CaptionPill(text: text, isSentence: true).frame(width: 300)).fittingSize.height
+      if CaptionPill.isOneLine(text) { #expect(drawn == 32, "\(text)") }
+      if drawn == 32, CaptionPill.width(of: text) < 268 { #expect(CaptionPill.isOneLine(text), "\(text)") }
+    }
   }
 }

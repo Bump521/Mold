@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// What VoiceOver finds in the wheel: a group with the page's title, holding a button for each
-/// slice and one for the hole.
+/// slice, the checkbox under the wheel, and a button for the hole.
 struct WheelAccessibility: ViewModifier {
   var model: WheelModel
 
@@ -42,6 +42,14 @@ private struct WheelElements: View {
           .accessibilityActivationPoint(CGPoint(x: label.x - frame.minX, y: label.y - frame.minY))
       }
       if model.page == .converting { ConversionProgress(model: model) }
+      if model.showsCheck, let isOn = model.appliesToAll {
+        let place = CheckPill.frame(isAbove: model.isCaptionAbove)
+        Toggle(CheckPill.title, isOn: Binding(get: { isOn }, set: { _ in act { model.toggleCheck() } }))
+          .toggleStyle(.checkbox)
+          .frame(width: place.width, height: place.height)
+          .contentShape(.accessibility, Rectangle())
+          .offset(y: place.midY)
+      }
       if let title = model.hole.title {
         Button(title) { act { model.back() } }
           .frame(width: WheelGeometry.innerRadius * 2, height: WheelGeometry.innerRadius * 2)
@@ -101,7 +109,17 @@ extension WheelModel.Hole {
 
 extension WheelModel {
   /// The text under the wheel, where the page's title doesn't say it already.
-  fileprivate var news: String? { caption.flatMap { pageTitle.contains($0) ? nil : $0 } }
+  fileprivate var news: String? {
+    let text = caption.flatMap { pageTitle.contains($0) ? nil : $0 }
+    let parts = [text, note == nil ? position : nil].compactMap(\.self)
+    return parts.isEmpty ? nil : parts.joined(separator: ", ")
+  }
+
+  /// The file the page is about when it is one of several: "drum take 3.mp3, 2 of 5".
+  fileprivate var place: String? {
+    guard note == nil, let caption, let position else { return nil }
+    return "\(caption), \(position)"
+  }
 }
 
 /// Tells VoiceOver what changed: a new page, a message, the end of a conversion.
@@ -110,6 +128,7 @@ extension WheelModel {
 final class WheelSpeaker {
   private struct Moment: Sendable {
     var turn: Int, run: Int, page: WheelModel.Page, title: String, news: String?, note: String?, ending: String, isOpen: Bool
+    var place: String?, caption: String?, isForAll: Bool?
 
     @MainActor init(_ model: WheelModel) {
       turn = model.turn
@@ -120,6 +139,9 @@ final class WheelSpeaker {
       note = model.note
       ending = model.wasStopped ? "Conversion stopped" : model.outputs.isEmpty ? "Conversion failed" : "Conversion finished"
       isOpen = model.isOpen
+      place = model.place
+      caption = model.caption
+      isForAll = model.appliesToAll
     }
   }
 
@@ -148,8 +170,15 @@ final class WheelSpeaker {
     }
     // A wheel that has just opened is read out by VoiceOver itself, as any new window is.
     guard let last, last.isOpen, now.isOpen else { return }
-    if let note = now.note {
+    if now.turn == last.turn, let isForAll = now.isForAll, let before = last.isForAll, isForAll != before {
+      // The checkbox itself is read out by VoiceOver. This is what it now stands for.
+      if let text = now.place ?? now.caption { say(text, .medium) }
+    } else if let note = now.note {
       say(note, .high)
+    } else if now.turn != last.turn, let place = now.place, let caption = now.caption {
+      // The file first, because that is what changed. The title doesn't have to name it again.
+      let name = " for \(caption)"
+      say("\(place). \(now.title.hasSuffix(name) ? String(now.title.dropLast(name.count)) : now.title)", .medium)
     } else if now.turn != last.turn {
       let hasEnded = now.page == .done && now.run != shownRun
       let title = hasEnded ? now.ending : now.title

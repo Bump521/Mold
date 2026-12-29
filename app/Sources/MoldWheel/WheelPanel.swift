@@ -28,11 +28,12 @@ public final class WheelPanel: NSPanel {
 /// Mouse, keyboard and drops, resolved with plain geometry.
 final class WheelInputView: NSView {
   /// What a click can land on.
-  private enum Target: Equatable { case slice(Int), hole, outside, nothing }
+  private enum Target: Equatable { case slice(Int), check, hole, outside, nothing }
 
   private let model: WheelModel
   /// Where the mouse button went down, and on which page. A click counts only if it ends there too.
   private var down: (target: Target, turn: Int)?
+  private let checkPress = CheckPress()
   let speaker: WheelSpeaker
   /// Answers a shortcut that can't be used now.
   lazy var refuse: () -> Void = { [weak self] in if self?.isShown == true { NSSound.beep() } }
@@ -41,7 +42,7 @@ final class WheelInputView: NSView {
     self.model = model
     speaker = WheelSpeaker(model)
     super.init(frame: frame)
-    let hosting = NSHostingView(rootView: WheelView(model: model))
+    let hosting = NSHostingView(rootView: WheelView(model: model, checkPress: checkPress))
     hosting.frame = bounds
     hosting.autoresizingMask = [.width, .height]
     addSubview(hosting)
@@ -70,13 +71,20 @@ final class WheelInputView: NSView {
     onMain { subviews.first?.accessibilityHitTest(point) }
   }
 
-  /// The slice the arrow keys are on, or the whole wheel.
+  /// The slice or the checkbox the keyboard is on, or the whole wheel.
   override var accessibilityFocusedUIElement: Any? { onMain { focused } }
 
   private var focused: Any? {
-    guard let window, let index = model.highlighted else { return subviews.first?.accessibilityChildren()?.first }
-    let geometry = WheelGeometry(count: model.slices.count)
-    let place = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
+    let place: CGPoint
+    if model.isCheckHighlighted, model.showsCheck {
+      place = CGPoint(x: 0, y: CheckPill.frame(isAbove: model.isCaptionAbove).midY)
+    } else if let index = model.highlighted {
+      let geometry = WheelGeometry(count: model.slices.count)
+      place = WheelGeometry.point(angle: geometry.mid(index), radius: geometry.labelRadius)
+    } else {
+      return subviews.first?.accessibilityChildren()?.first
+    }
+    guard let window else { return nil }
     let point = convert(NSPoint(x: bounds.midX + place.x, y: bounds.midY - place.y), to: nil)
     return subviews.first?.accessibilityHitTest(window.convertPoint(toScreen: point))
   }
@@ -90,9 +98,9 @@ final class WheelInputView: NSView {
 
   /// Moves the highlight and takes VoiceOver along.
   private func move(_ highlight: () -> Void) {
-    let before = model.highlighted
+    let before = (model.highlighted, model.isCheckHighlighted)
     highlight()
-    guard isShown, model.highlighted != before, let focused else { return }
+    guard isShown, (model.highlighted, model.isCheckHighlighted) != before, let focused else { return }
     NSAccessibility.post(element: focused, notification: .focusedUIElementChanged)
   }
 
@@ -113,6 +121,7 @@ final class WheelInputView: NSView {
   }
   override func mouseExited(with event: NSEvent) {
     model.highlighted = nil
+    model.isCheckHighlighted = false
     showPressed()
   }
   override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
@@ -120,16 +129,26 @@ final class WheelInputView: NSView {
   private func target(_ event: NSEvent) -> Target {
     let point = offset(event)
     if let index = model.highlighted { return .slice(index) }
+    if model.isCheckHighlighted, model.showsCheck { return .check }
     if WheelGeometry.isHole(point) { return .hole }
-    return hypot(point.x, point.y) > WheelGeometry.outerRadius ? .outside : .nothing
+    return hypot(point.x, point.y) > WheelGeometry.outerRadius && !isBesideCheck(point) ? .outside : .nothing
   }
 
-  /// A slice looks pressed while the button is down on it, and not while dragged off it.
+  /// A click that just misses the checkbox does nothing, where any other click outside the ring closes the wheel.
+  private func isBesideCheck(_ point: CGPoint) -> Bool {
+    guard model.showsCheck else { return false }
+    let caption = model.caption.map { CaptionPill.width($0, position: model.position) } ?? 0
+    return CheckPill.surrounds(point, caption: caption, isAbove: model.isCaptionAbove)
+  }
+
+  /// A slice or the checkbox looks pressed while the button is down on it, and not while dragged off it.
   /// The model lets go of it when the page changes.
   private func showPressed() {
     var index: Int?
     if let down, down.turn == model.turn, case .slice(let slice) = down.target, slice == model.highlighted { index = slice }
     if model.pressed != index { model.pressed = index }
+    let isOnCheck = down?.target == .check && down?.turn == model.turn && model.isCheckHighlighted
+    if checkPress.isDown != isOnCheck { checkPress.isDown = isOnCheck }
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -147,6 +166,7 @@ final class WheelInputView: NSView {
     guard let began, began.target == target, began.turn == model.turn else { return }
     switch target {
     case .slice(let index): model.press(index)
+    case .check: model.toggleCheck()
     case .hole: model.back()
     case .outside: model.host?.dismiss()
     case .nothing: break
@@ -169,7 +189,8 @@ final class WheelInputView: NSView {
     // A key held down must not run on into the next page.
     case _ where event.isARepeat: break
     case 53: model.back()
-    case 36, 49, 76: if let index = model.highlighted { model.press(index) }
+    case 36, 49, 76: model.pressHighlighted()
+    case _ where event.isApplyToAll && model.showsCheck: model.toggleCheck()
     default:
       if let digit = event.digit, digit > 0 { model.press(digit - 1) } else { super.keyDown(with: event) }
     }

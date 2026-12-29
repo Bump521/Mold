@@ -43,8 +43,8 @@ final class WheelController: NSObject, WheelHost {
     clickTap.onClose = { [weak self] in self?.dismiss() }
     clickTap.onTrack = { [weak self] in self?.highlightUnderCursor() }
     clickTap.onRelease = { [weak self] in
-      guard let self, isVisible, let index = model.highlighted else { return }
-      model.press(index)
+      guard let self, isVisible else { return }
+      model.pressHighlighted()
     }
     settings.version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     readLogin()
@@ -140,8 +140,8 @@ final class WheelController: NSObject, WheelHost {
 
   /// Hold the shortcut, point, let go.
   private func shortcutReleased() {
-    guard isVisible, Date.now.timeIntervalSince(openedAt) > 0.3, let index = model.highlighted else { return }
-    model.press(index)
+    guard isVisible, Date.now.timeIntervalSince(openedAt) > 0.3 else { return }
+    model.pressHighlighted()
   }
 
   // MARK: The shortcut
