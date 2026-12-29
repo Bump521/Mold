@@ -205,6 +205,14 @@ struct ResizeTests {
       let i = try image(try #require(await resize([try save([deep], "deep.\(format)")], .percent(50)).outputs.first)).image
       #expect(i.bitsPerComponent == bits && i.colorSpace?.name == CGColorSpace.displayP3, "\(format) \(i.bitsPerComponent)")
     }
+    // A print profile is far larger than this limit.
+    if let icc = try? Data(contentsOf: URL(fileURLWithPath: "/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc")) {
+      let c = CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(iccData: icc as CFData)!, bitmapInfo: 0)!
+      c.draw(Self.photo(400, 300), in: CGRect(x: 0, y: 0, width: 400, height: 300))
+      let print = try save([c.makeImage()!], "print.jpg")
+      #expect(try image(try #require(await resize([print], .percent(50)).outputs.first)).image.colorSpace?.model == .cmyk)
+      _ = try check(await resize([print], .bytes(12_000)), 12_000, atLeast: 0.7)
+    }
     let g = CGContext(data: nil, width: 300, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
     g.draw(Self.photo(300, 200), in: CGRect(x: 0, y: 0, width: 300, height: 200))
     #expect(try image(try #require(await resize([try save([g.makeImage()!], "grey.png")], .percent(50)).outputs.first)).image.colorSpace?.model == .monochrome)
@@ -341,9 +349,11 @@ struct ResizeTests {
     #expect(m.width == 360 && m.height == 640)
     let after = Mold.measure(try #require(await resize([turned], .width(180)).outputs.first))
     #expect(after?.width == 180 && after?.height == 320)
+    let edit = try media("edit.mov", Self.video("640x360", seconds: 1) + ["-c:v", "prores_ks", "-c:a", "pcm_s16le"])
+    #expect(try Media.probe(Source(try #require(await resize([edit], .percent(50)).outputs.first)), Job(options: Options()) { _ in }).video == "prores")
     let deep = try media("deep.mov", Self.video("640x360", seconds: 1) + ["-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-pix_fmt", "p010le", "-b:v", "4M", "-tag:v", "hvc1"])
-    for size in [Size.percent(50), .bytes(size(deep) / 3)] {
-      let info = try Media.probe(Source(try #require(await resize([deep], size).outputs.first)), Job(options: Options()) { _ in })
+    for (file, size) in [(deep, Size.percent(50)), (deep, .bytes(size(deep) / 3)), (edit, .bytes(300_000))] {
+      let info = try Media.probe(Source(try #require(await resize([file], size).outputs.first)), Job(options: Options()) { _ in })
       #expect(info.video == "hevc" && info.pixels.contains("10") && info.tag == "hvc1")
     }
   }

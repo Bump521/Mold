@@ -11,10 +11,10 @@ enum MediaSize {
     guard Tools.has("ffmpeg"), let info = try? Media.probe(s, Job(options: Options(), onProgress: { _ in })) else { return nil }
     if s.group == .video {
       guard videos.contains(s.format), info.width > 0, info.height > 0 else { return nil }
-      let codec = codec(s, info), limited = info.duration > 0 && info.frames > 0
+      let codec = codec(s, info), small = Self.codec(s, info, limited: true), limited = info.duration > 0 && info.frames > 0
       return Measure(
         bytes: bytes, width: info.width, height: info.height, canLimitBytes: limited, canScale: true,
-        smallestBytes: limited ? min(bytes, smallest(s, info, codec)) : 0, longestSide: max(codec.longest, info.width, info.height))
+        smallestBytes: limited ? min(bytes, smallest(s, info, small)) : 0, longestSide: max(codec.longest, info.width, info.height))
     }
     guard lossy.contains(s.format), info.audio != nil else { return nil }
     guard info.duration > 0, let sound = Sound(s, info) else { return Measure(bytes: bytes, canLimitBytes: false, canScale: false) }
@@ -71,19 +71,27 @@ enum MediaSize {
   }
 
   /// The file's own kind of video when Mold can write it, else the usual one for the container.
-  private static func codec(_ s: Source, _ i: Media.Info) -> Codec {
+  private static func codec(_ s: Source, _ i: Media.Info, limited: Bool = false) -> Codec {
     let ten = i.pixels.contains("p10") || i.pixels.contains("p12") || i.pixels.contains("p010")
     switch s.format {
     case "webm": return Codec(name: "vp9", tenBit: ten, need: 0.035, longest: 8192)
     case "avi": return Codec(name: "mpeg4", tenBit: false, need: 0.1, longest: 4096)
     case "wmv": return Codec(name: "wmv2", tenBit: false, need: 0.1, longest: 4096)
     case "mpg": return Codec(name: "mpeg2video", tenBit: false, need: 0.12, longest: 4094)
-    case "mov" where i.video == "prores": return Codec(name: "prores", tenBit: true, need: 0.05, longest: 8192)
+    // ProRes has no low rates, so a limit turns it into HEVC.
+    case "mov" where i.video == "prores" && !limited: return Codec(name: "prores", tenBit: true, need: 0.05, longest: 8192)
     case "flv": return Codec(name: "h264", tenBit: false, need: 0.05, longest: Tools.has("libx264") ? 8192 : 4096)
     default:
       if ten || i.video == "hevc" || i.video == "av1" { return Codec(name: "hevc", tenBit: ten, need: 0.035, longest: 8192) }
       return Codec(name: "h264", tenBit: false, need: 0.05, longest: Tools.has("libx264") ? 8192 : 4096)
     }
+  }
+
+  /// Bits for each pixel of each frame that this video needs. Quiet pictures, such as screen recordings, need far fewer.
+  private static func need(_ s: Source, _ i: Media.Info, _ codec: Codec) -> Double {
+    guard ["h264", "hevc", "vp9"].contains(codec.name) else { return codec.need }
+    let bits = Double(s.bytes ?? 0) * 8 / i.duration - Double(i.audio == nil ? 0 : i.audioBits > 0 ? i.audioBits : 128_000)
+    return min(codec.need, max(0.004, bits / (Double(i.width) * Double(i.height) * i.frames) * 0.6))
   }
 
   private static func even(_ x: Double) -> Int { max(2, Int((x / 2).rounded()) * 2) }
@@ -149,9 +157,9 @@ enum MediaSize {
     }
     let video = max(total - audio, 1000)
     var frames = info.frames
-    let w = Double(info.width), h = Double(info.height), long = max(w, h)
+    let w = Double(info.width), h = Double(info.height), long = max(w, h), need = need(s, info, codec)
     // Too few bits for this many pixels: fewer frames than 60, then fewer pixels, then fewer frames still.
-    func share() -> Double { (video / (codec.need * w * h * frames)).squareRoot() }
+    func share() -> Double { (video / (need * w * h * frames)).squareRoot() }
     if share() < 1 { while frames > 31 { frames /= 2 } }
     var scale = min(1, share())
     if long * scale < 320, codec.name != "mpeg2video" {
@@ -167,24 +175,34 @@ enum MediaSize {
     let w = Double(info.width), h = Double(info.height), scale = min(1, 320 / max(w, h))
     var frames = info.frames
     while frames > (codec.name == "mpeg2video" ? 31 : 16) { frames /= 2 }
-    let video = codec.need * 0.7 * w * h * scale * scale * frames, audio = info.audio == nil ? 0.0 : s.format == "mpg" || s.format == "wmv" ? 48_000 : 24_000
+    // The smaller the picture, the more each pixel holds.
+    let video = min(codec.need * 0.7, need(s, info, codec) * 2) * w * h * scale * scale * frames, audio = info.audio == nil ? 0.0 : s.format == "mpg" || s.format == "wmv" ? 48_000 : 24_000
     return Int(min((video + audio) * info.duration / 8 * 1.1 + 5000, 1e15))
   }
 
   private static func limitVideo(_ s: Source, _ info: Media.Info, _ limit: Int, _ job: Job) throws -> URL? {
     if (s.bytes ?? 0) <= limit { return nil }
-    let codec = codec(s, info), least = smallest(s, info, codec)
+    let codec = codec(s, info, limited: true), least = smallest(s, info, codec)
     if limit < least { throw Failure.tooSmall(s, limit, smallest: least, about: true) }
-    var goal = Double(limit) * 0.98, sizes: [Int] = []
+    var goal = Double(limit) * 0.98, sizes: [Int] = [], over: Double?, best: (file: URL, size: Int, goal: Double)?
     for attempt in 0..<5 {
       let out = job.temp(s.format)
       try encode(s, info, codec, plan(s, info, codec, goal), to: out, part: part(attempt), job)
       let size = Source(out).bytes ?? .max
-      if size <= limit { return out }
       sizes.append(size)
-      try? FileManager.default.removeItem(at: out)
-      goal *= min(0.97, Double(limit) * 0.97 / Double(size))
+      if size <= limit {
+        if let last = best, last.size >= size { break }
+        best = (out, size, goal)
+        // Only worth another try when a higher rate was too much and this one is far too little.
+        guard let over, Double(size) < Double(limit) * 0.8, attempt < 3 else { break }
+        goal = (goal + over) / 2
+      } else {
+        try? FileManager.default.removeItem(at: out)
+        over = goal
+        if let best { goal = (best.goal + goal) / 2 } else { goal *= min(0.97, Double(limit) * 0.96 / Double(size)) }
+      }
     }
+    if let best { return best.file }
     throw Failure.tooSmall(s, limit, smallest: sizes.min()!)
   }
 
@@ -199,7 +217,6 @@ enum MediaSize {
     case "hevc":
       if codec.tenBit { v += ["-profile:v", "main10", "-pix_fmt", "p010le"] }
       v += ["-c:v", "hevc_videotoolbox", "-allow_sw", "1", "-b:v", bits] + peak; twice = false
-    case "prores": v += ["-c:v", Tools.pick("libx265") ?? "hevc_videotoolbox", "-b:v", bits] + peak; twice = false
     case "vp9": v += ["-c:v", "libvpx-vp9", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4", "-b:v", bits]
     case "mpeg4": v += ["-c:v", "mpeg4", "-vtag", "xvid", "-b:v", bits]
     default: v += ["-c:v", codec.name, "-b:v", bits]

@@ -22,6 +22,8 @@ final class Picture {
   private let indexes: [Int], properties: [[CFString: Any]]
   let width: Int, height: Int  // of the first image, as seen
   private var full: CGImage?
+  /// The most bytes a color profile may take. One for print can be larger than the whole photo.
+  private var profileRoom = Int.max
 
   init(_ s: Source) throws {
     self.s = s
@@ -66,6 +68,7 @@ final class Picture {
     let data: Data
     if case .bytes(let limit) = size {
       if (s.bytes ?? 0) <= limit { return nil }
+      profileRoom = limit / 4
       data = try isLossy ? shrinkLossy(limit, job) : shrinkLossless(limit, job)
     } else {
       let (w, h) = try size.fitted(width, height, longest: longest, s)
@@ -159,7 +162,7 @@ final class Picture {
     var made: CGContext?
     if s.format == "exr" {
       made = context(16, CGColorSpace(name: CGColorSpace.extendedLinearSRGB), CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue | little16)
-    } else if wide, let space = image.colorSpace {
+    } else if wide, let space = image.colorSpace, space.copyICCData().map(CFDataGetLength) ?? 0 <= max(profileRoom, 4096) {
       let more = image.bitsPerComponent > 8 && Picture.deep.contains(s.format)
       let (bits, order) = more ? (16, little16) : (8, 0)
       switch space.model {
