@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 - The folder under Save To… is no longer cut to "Downloa…" on macOS 26
 

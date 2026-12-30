@@ -18,7 +18,7 @@ body:
     id: versions
     attributes:
       label: Mold and macOS versions
-      placeholder: Mold 0.2, macOS 26.2
+      placeholder: Mold 0.2.1, macOS 26.2
     validations:
       required: true
   - type: markdown
